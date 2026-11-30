@@ -1,0 +1,86 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace ProxmoxDesk.Services;
+
+public enum AuthMode { Password, ApiToken }
+
+public sealed class ConnectionProfile
+{
+    public string Name { get; set; } = "";
+    public string Host { get; set; } = "";
+    public int Port { get; set; } = 8006;
+    public AuthMode AuthMode { get; set; } = AuthMode.Password;
+    public string Username { get; set; } = "root";
+    public string Realm { get; set; } = "pam";
+    /// <summary>Full token id, e.g. root@pam!desk</summary>
+    public string TokenId { get; set; } = "";
+    /// <summary>SHA-256 fingerprint of a self-signed certificate the user chose to trust.</summary>
+    public string? TrustedFingerprint { get; set; }
+    public bool RememberSecret { get; set; }
+    /// <summary>Password or token secret. Protected with DPAPI on Windows, base64 elsewhere.</summary>
+    public string? ProtectedSecret { get; set; }
+
+    [JsonIgnore] public string DisplayName => string.IsNullOrWhiteSpace(Name) ? Host : Name;
+    public override string ToString() => DisplayName;
+}
+
+public sealed class AppSettings
+{
+    public List<ConnectionProfile> Profiles { get; set; } = new();
+    public string? LastProfile { get; set; }
+    public int RefreshSeconds { get; set; } = 3;
+}
+
+/// <summary>Persists connection profiles to %APPDATA%/ProxmoxDesk/settings.json (or ~/.config on Linux/macOS).</summary>
+public static class ProfileStore
+{
+    private static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ProxmoxDesk");
+    private static readonly string FilePath = Path.Combine(Dir, "settings.json");
+    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
+
+    public static AppSettings Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Options) ?? new AppSettings();
+        }
+        catch { /* corrupt settings: start fresh */ }
+        return new AppSettings();
+    }
+
+    public static void Save(AppSettings settings)
+    {
+        Directory.CreateDirectory(Dir);
+        File.WriteAllText(FilePath, JsonSerializer.Serialize(settings, Options));
+        if (!OperatingSystem.IsWindows())
+        {
+            try { File.SetUnixFileMode(FilePath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+        }
+    }
+
+    public static string? Protect(string? secret)
+    {
+        if (string.IsNullOrEmpty(secret)) return null;
+        var bytes = Encoding.UTF8.GetBytes(secret);
+        if (OperatingSystem.IsWindows())
+            bytes = ProtectedData.Protect(bytes, null, DataProtectionScope.CurrentUser);
+        return Convert.ToBase64String(bytes);
+    }
+
+    public static string? Unprotect(string? stored)
+    {
+        if (string.IsNullOrEmpty(stored)) return null;
+        try
+        {
+            var bytes = Convert.FromBase64String(stored);
+            if (OperatingSystem.IsWindows())
+                bytes = ProtectedData.Unprotect(bytes, null, DataProtectionScope.CurrentUser);
+            return Encoding.UTF8.GetString(bytes);
+        }
+        catch { return null; }
+    }
+}

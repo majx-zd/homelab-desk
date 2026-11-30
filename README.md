@@ -1,0 +1,84 @@
+# Proxmox Desk
+
+A native desktop manager for **Proxmox VE**, built with .NET 8 and Avalonia (WPF-style XAML + MVVM).
+It shows your whole cluster at a glance and has a built-in VNC console, so you don't need a browser tab.
+
+![main](docs/main.png)
+
+## Features
+
+- **Live overview.** You get a Datacenter → Nodes → VMs / containers / storage tree that refreshes every 3 seconds. It shows CPU, RAM, disk and network usage with live graphs.
+- **Datacenter and node dashboards.** These show totals, nodes online, guests running, a guest table and storage usage. Node pages also show the CPU model, kernel, PVE version, load average and swap.
+- **Power controls for VMs and LXC containers.** You can start, shut down, reboot, stop, reset (VM), pause and resume. Risky actions ask you to confirm first.
+- **Node controls.** You can reboot or shut down a node, with a confirmation step.
+- **Snapshots.** You can list snapshots, take one (optionally including RAM for running VMs), roll back and delete.
+- **Configuration view.** It shows the full VM or CT config (disks, NICs, CPU, memory, boot order, etc.).
+- **Integrated VNC console.** A native RFB client talks to Proxmox's `vncproxy` / `vncwebsocket`. There's no noVNC or WebView, and it works with both login types.
+  - Keyboard and mouse input, scale-to-fit or 1:1 view, and full screen (F11 to exit).
+  - Ctrl+Alt+Del and other key combos, Ctrl+Alt+F1…F7.
+  - *Type clipboard* sends your clipboard text as keystrokes, which is handy for passwords at a login prompt.
+- **Recent cluster tasks.** Shows the 50 most recent tasks with status. Double-click a task to see its log.
+- **Login.** Use username + password (with TOTP 2FA) or an **API token**. Saved connection profiles keep secrets encrypted with DPAPI on Windows.
+- **Self-signed certificates.** The first time you connect you see the server's SHA-256 fingerprint and can trust it. It's pinned per profile, and the app never blindly accepts any certificate.
+
+## Run it
+
+**Windows:** download `ProxmoxDesk.exe` (self-contained, no .NET install needed) and run it.
+
+**From source** (Windows, Linux or macOS, needs the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)):
+
+```bash
+dotnet run --project src/ProxmoxDesk
+```
+
+**Build a single-file Windows exe:**
+
+```bash
+dotnet publish src/ProxmoxDesk -c Release -r win-x64 --self-contained true \
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/win-x64
+```
+
+Visual Studio 2022 / Rider: open `ProxmoxDesk.sln` and press F5.
+
+## Logging in
+
+| Method | What to enter |
+|---|---|
+| Username + password | user `root`, realm `pam` (or `pve` for Proxmox users), password, plus the 2FA code if enabled |
+| API token | Token ID like `root@pam!desk` and the secret UUID |
+
+To create an API token, go to *Datacenter › Permissions › API Tokens › Add*. If you leave **Privilege Separation** on, also give the token a role under *Permissions*:
+`PVEAuditor` is enough for viewing. `PVEVMAdmin` (or `Administrator`) is needed for power actions, snapshots and the console.
+
+If the console fails with an API token on an older PVE version, use username + password instead.
+
+## Project layout
+
+```
+src/ProxmoxDesk/
+  Api/            ProxmoxClient (REST, auth, cert pinning) + models
+  Vnc/            RfbClient (RFB 3.8), DES for VNC auth, WebSocket stream, X11 keysyms
+  Controls/       VncView (framebuffer + input), SparkChart (live graphs)
+  ViewModels/     MainViewModel, ResourceViewModel, LoginViewModel (CommunityToolkit.Mvvm)
+  Views/          MainWindow, LoginWindow, Dialogs
+  Services/       Connection profiles / settings (%APPDATA%\ProxmoxDesk\settings.json)
+tools/mock-pve/   Fake Proxmox API + VNC server for development
+```
+
+## Developing without a Proxmox server
+
+`tools/mock-pve/mock_pve.py` emulates the API endpoints the app uses, with 2 nodes, 6 guests and storage. It also runs a small VNC server that draws a test pattern and echoes clicks and keys:
+
+```bash
+pip install aiohttp pycryptodome
+python3 tools/mock-pve/mock_pve.py      # https://localhost:8006
+```
+
+Log in with `root` / `secret` (realm `pam`), or the token `root@pam!desk` / `11111111-2222-3333-4444-555555555555`.
+
+## Not done yet / ideas
+
+- Create, clone, migrate, backup and restore guests; edit hardware.
+- Faster VNC encodings (Tight/ZRLE). Raw + CopyRect is fine on a LAN but heavy over slow links.
+- The LXC console uses Proxmox's VNC terminal. An xterm.js-style `termproxy` view would add copy and paste.
+- Firewall, Ceph, HA and replication views.

@@ -1,0 +1,73 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:ProxmoxDesk.ViewModels"
+        xmlns:svc="using:ProxmoxDesk.Services"
+        x:Class="ProxmoxDesk.Views.LoginWindow"
+        x:DataType="vm:LoginViewModel"
+        Title="Connect to Proxmox VE"
+        Width="520" SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <Grid Margin="24" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+    <StackPanel Grid.Row="0" Margin="0,0,0,16">
+      <TextBlock Classes="label" Text="PROXMOX // DESK" />
+      <TextBlock Classes="h1" Text="Connect to a Proxmox VE server" />
+    </StackPanel>
+
+    <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,12">
+      <ComboBox ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}"
+                PlaceholderText="Saved connections" HorizontalAlignment="Stretch">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:DataType="svc:ConnectionProfile">
+            <TextBlock Text="{Binding DisplayName}" />
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+      <Button Grid.Column="1" Margin="6,0,0,0" Content="New" Command="{Binding NewProfileCommand}" />
+      <Button Grid.Column="2" Margin="6,0,0,0" Content="Delete" Classes="danger" Command="{Binding DeleteProfileCommand}" />
+    </Grid>
+
+    <Grid Grid.Row="2" ColumnDefinitions="*,100" Margin="0,0,0,8">
+      <TextBox Text="{Binding Host}" Watermark="Host or IP, e.g. 192.168.1.10" />
+      <NumericUpDown Grid.Column="1" Margin="6,0,0,0" Value="{Binding Port}" Minimum="1" Maximum="65535" FormatString="0" ShowButtonSpinner="False" />
+    </Grid>
+    <TextBox Grid.Row="3" Margin="0,0,0,12" Text="{Binding ProfileName}" Watermark="Display name (optional)" />
+
+    <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="16" Margin="0,0,0,8">
+      <RadioButton Content="Username + password" IsChecked="{Binding IsPasswordAuth}" GroupName="auth" />
+      <RadioButton Content="API token" IsChecked="{Binding IsTokenAuth}" GroupName="auth" />
+    </StackPanel>
+
+    <StackPanel Grid.Row="5" IsVisible="{Binding IsPasswordAuth}" Spacing="8" Margin="0,0,0,8">
+      <Grid ColumnDefinitions="*,120">
+        <TextBox Text="{Binding Username}" Watermark="User, e.g. root" />
+        <TextBox Grid.Column="1" Margin="6,0,0,0" Text="{Binding Realm}" Watermark="Realm (pam/pve)" />
+      </Grid>
+      <TextBox Text="{Binding Secret}" PasswordChar="●" Watermark="Password" />
+      <TextBox Text="{Binding Otp}" Watermark="2FA code (only if your account uses TOTP)" />
+    </StackPanel>
+
+    <StackPanel Grid.Row="6" IsVisible="{Binding IsTokenAuth}" Spacing="8" Margin="0,0,0,8">
+      <TextBox Text="{Binding TokenId}" Watermark="Token ID, e.g. root@pam!desk" />
+      <TextBox Text="{Binding Secret}" PasswordChar="●" Watermark="Token secret (UUID)" />
+    </StackPanel>
+
+    <CheckBox Grid.Row="7" Content="Remember password / secret on this PC" IsChecked="{Binding Remember}" Margin="0,0,0,8" />
+
+    <Border Grid.Row="8" Classes="panel" Padding="12" Margin="0,4,0,12" IsVisible="{Binding HasError}" BorderBrush="#AA5533">
+      <StackPanel Spacing="8">
+        <TextBlock Text="{Binding Error}" TextWrapping="Wrap" />
+        <StackPanel IsVisible="{Binding HasPendingCertificate}" Spacing="8">
+          <SelectableTextBlock Text="{Binding PendingFingerprint}" FontFamily="Consolas,Menlo,monospace" FontSize="11" TextWrapping="Wrap" />
+          <Button Content="Trust this certificate and connect" Command="{Binding TrustAndConnectCommand}" />
+        </StackPanel>
+      </StackPanel>
+    </Border>
+
+    <Grid Grid.Row="9" ColumnDefinitions="*,Auto,Auto">
+      <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" VerticalAlignment="Center" Margin="0,0,12,0" />
+      <Button Grid.Column="1" Content="Cancel" Margin="0,0,8,0" Click="OnCancel" />
+      <Button Grid.Column="2" Content="Connect" Classes="accent" IsDefault="True" Command="{Binding ConnectCommand}" />
+    </Grid>
+  </Grid>
+</Window>

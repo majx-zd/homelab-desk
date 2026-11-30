@@ -1,0 +1,300 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:ProxmoxDesk.ViewModels"
+        xmlns:api="using:ProxmoxDesk.Api"
+        xmlns:c="using:ProxmoxDesk.Controls"
+        x:Class="ProxmoxDesk.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Title="Proxmox Desk"
+        Width="1400" Height="880" MinWidth="980" MinHeight="600"
+        WindowStartupLocation="CenterScreen">
+
+  <Window.Resources>
+    <!-- Row used in the guest tables (datacenter / node overview) -->
+    <DataTemplate x:Key="GuestRow" x:DataType="vm:ResourceViewModel">
+      <Grid ColumnDefinitions="18,70,*,110,90,120,110,110">
+        <Ellipse Width="9" Height="9" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="1" Text="{Binding VmId}" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        <TextBlock Grid.Column="3" Text="{Binding KindText}" Classes="muted" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="4" Text="{Binding Node}" Classes="muted" VerticalAlignment="Center" />
+        <StackPanel Grid.Column="5" VerticalAlignment="Center" Margin="0,0,10,0">
+          <TextBlock Text="{Binding CpuShort}" FontSize="11" />
+          <ProgressBar Value="{Binding CpuPercent}" IsVisible="{Binding IsRunning}" />
+        </StackPanel>
+        <StackPanel Grid.Column="6" VerticalAlignment="Center" Margin="0,0,10,0">
+          <TextBlock Text="{Binding MemShort}" FontSize="11" />
+          <ProgressBar Value="{Binding MemPercent}" IsVisible="{Binding IsRunning}" />
+        </StackPanel>
+        <TextBlock Grid.Column="7" Text="{Binding UptimeText}" Classes="muted" VerticalAlignment="Center" />
+      </Grid>
+    </DataTemplate>
+
+    <DataTemplate x:Key="StorageRow" x:DataType="vm:ResourceViewModel">
+      <Grid ColumnDefinitions="18,*,90,90,200,160">
+        <Ellipse Width="9" Height="9" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="2" Text="{Binding Node}" Classes="muted" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="3" Text="{Binding PluginType}" Classes="muted" VerticalAlignment="Center" />
+        <ProgressBar Grid.Column="4" Value="{Binding DiskPercent}" VerticalAlignment="Center" Margin="0,0,12,0" />
+        <TextBlock Grid.Column="5" Text="{Binding DiskText}" VerticalAlignment="Center" />
+      </Grid>
+    </DataTemplate>
+  </Window.Resources>
+
+  <DockPanel x:Name="RootPanel" IsVisible="False">
+    <!-- ======================= top bar ======================= -->
+    <Border DockPanel.Dock="Top" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource PanelBorderBrush}" BorderThickness="0,0,0,1" Padding="16,10">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+          <TextBlock Text="PROXMOX // DESK" FontWeight="Bold" FontSize="16" LetterSpacing="2" Foreground="{StaticResource AccentBrush}" />
+          <TextBlock Text="{Binding PveVersion}" Classes="muted" VerticalAlignment="Center" />
+        </StackPanel>
+        <TextBlock Grid.Column="1" Text="{Binding ConnectionText}" HorizontalAlignment="Center" VerticalAlignment="Center" Classes="muted" />
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+          <ProgressBar IsIndeterminate="True" Width="80" IsVisible="{Binding IsBusy}" VerticalAlignment="Center" />
+          <Button Content="⟳ Refresh" Command="{Binding RefreshCommand}" />
+          <Button Content="Disconnect" Click="OnDisconnect" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Grid RowDefinitions="*,4,170">
+    <GridSplitter Grid.Row="1" Background="Transparent" ResizeDirection="Rows" />
+    <!-- ======================= tasks (bottom) ======================= -->
+    <Border Grid.Row="2" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource PanelBorderBrush}" BorderThickness="0,1,0,0">
+      <DockPanel>
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Margin="12,6">
+          <TextBlock Classes="label" Text="RECENT TASKS" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Text="{Binding StatusMessage}" Classes="muted" Margin="20,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          <Button Grid.Column="2" Content="View log" Command="{Binding ShowTaskLogCommand}" CommandParameter="{Binding SelectedTask}" Padding="10,3" />
+        </Grid>
+        <ListBox Classes="table" ItemsSource="{Binding Tasks}" SelectedItem="{Binding SelectedTask}" DoubleTapped="OnTaskDoubleTapped" Background="Transparent">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="api:PveTask">
+              <Grid ColumnDefinitions="160,110,*,160,*">
+                <TextBlock Text="{Binding StartText}" Classes="muted" />
+                <TextBlock Grid.Column="1" Text="{Binding Node}" />
+                <TextBlock Grid.Column="2" Text="{Binding Description}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="3" Text="{Binding User}" Classes="muted" />
+                <TextBlock Grid.Column="4" Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" Classes.error="{Binding IsError}" Classes.running="{Binding IsRunning}" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+          <ListBox.Styles>
+            <Style Selector="TextBlock.error">
+              <Setter Property="Foreground" Value="#FF6B6B" />
+            </Style>
+            <Style Selector="TextBlock.running">
+              <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+            </Style>
+          </ListBox.Styles>
+        </ListBox>
+      </DockPanel>
+    </Border>
+
+    <!-- ======================= main area ======================= -->
+    <Grid ColumnDefinitions="280,4,*">
+      <!-- resource tree -->
+      <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource PanelBorderBrush}" BorderThickness="0,0,1,0">
+        <TreeView ItemsSource="{Binding Tree}" SelectedItem="{Binding SelectedItem}" Margin="4">
+          <TreeView.Styles>
+            <Style Selector="TreeViewItem" x:DataType="vm:ResourceViewModel">
+              <Setter Property="IsExpanded" Value="{Binding IsExpanded}" />
+            </Style>
+          </TreeView.Styles>
+          <TreeView.ItemTemplate>
+            <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:ResourceViewModel">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="{Binding Icon}" Foreground="{Binding StatusBrush}" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding TreeLabel}" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding CpuShort}" Classes="muted" FontSize="11" VerticalAlignment="Center" />
+              </StackPanel>
+            </TreeDataTemplate>
+          </TreeView.ItemTemplate>
+        </TreeView>
+      </Border>
+
+      <GridSplitter Grid.Column="1" Background="Transparent" ResizeDirection="Columns" />
+
+      <DockPanel Grid.Column="2" Margin="18,14,18,8">
+        <!-- header + actions -->
+        <StackPanel DockPanel.Dock="Top" Spacing="10" Margin="0,0,0,10">
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <Ellipse Width="12" Height="12" Fill="{Binding SelectedItem.StatusBrush}" VerticalAlignment="Center" />
+            <TextBlock Classes="h1" Text="{Binding SelectedItem.Title}" />
+            <Border Background="{StaticResource AccentDimBrush}" CornerRadius="4" Padding="8,2" VerticalAlignment="Center">
+              <TextBlock Text="{Binding SelectedItem.StatusText}" FontSize="12" />
+            </Border>
+          </StackPanel>
+
+          <WrapPanel IsVisible="{Binding SelectedItem.IsGuest}">
+            <Button Classes="tool accent" Content="▶ Start" Command="{Binding GuestActionCommand}" CommandParameter="start" IsEnabled="{Binding SelectedItem.IsStopped}" />
+            <Button Classes="tool" Content="⏻ Shutdown" Command="{Binding GuestActionCommand}" CommandParameter="shutdown" IsEnabled="{Binding SelectedItem.IsRunning}" />
+            <Button Classes="tool" Content="⟲ Reboot" Command="{Binding GuestActionCommand}" CommandParameter="reboot" IsEnabled="{Binding SelectedItem.IsRunning}" />
+            <Button Classes="tool danger" Content="■ Stop" Command="{Binding GuestActionCommand}" CommandParameter="stop" IsEnabled="{Binding SelectedItem.IsRunning}" />
+            <Button Classes="tool danger" Content="Reset" Command="{Binding GuestActionCommand}" CommandParameter="reset" IsVisible="{Binding SelectedItem.IsQemu}" IsEnabled="{Binding SelectedItem.IsRunning}" />
+            <Button Classes="tool" Content="❚❚ Pause" Command="{Binding GuestActionCommand}" CommandParameter="suspend" IsEnabled="{Binding SelectedItem.IsRunning}" />
+            <Button Classes="tool" Content="Resume" Command="{Binding GuestActionCommand}" CommandParameter="resume" />
+            <Button Classes="tool" Content="🖵 Console" Command="{Binding OpenConsoleCommand}" IsEnabled="{Binding SelectedItem.CanConsole}" />
+          </WrapPanel>
+
+          <WrapPanel IsVisible="{Binding SelectedItem.IsNode}">
+            <Button Classes="tool" Content="⟲ Reboot node" Command="{Binding NodeActionCommand}" CommandParameter="reboot" IsEnabled="{Binding SelectedItem.IsRunning}" />
+            <Button Classes="tool danger" Content="⏻ Shut down node" Command="{Binding NodeActionCommand}" CommandParameter="shutdown" IsEnabled="{Binding SelectedItem.IsRunning}" />
+          </WrapPanel>
+        </StackPanel>
+
+        <TabControl SelectedIndex="{Binding SelectedTab}" Padding="0,8,0,0">
+          <!-- ============ SUMMARY ============ -->
+          <TabItem Header="Summary">
+            <ScrollViewer>
+              <StackPanel Spacing="6">
+                <TextBlock Text="{Binding Root.Summary}" IsVisible="{Binding SelectedItem.IsDatacenter}" Classes="muted" Margin="0,0,0,8" />
+
+                <WrapPanel>
+                  <Border Classes="card" IsVisible="{Binding !SelectedItem.IsStorage}">
+                    <StackPanel>
+                      <TextBlock Classes="label" Text="CPU" />
+                      <TextBlock Classes="big" Text="{Binding SelectedItem.CpuText}" />
+                      <ProgressBar Value="{Binding SelectedItem.CpuPercent}" />
+                      <c:SparkChart Height="48" Margin="0,8,0,0" Maximum="1" Values="{Binding SelectedItem.CpuHistory}" Stroke="{StaticResource AccentBrush}" />
+                    </StackPanel>
+                  </Border>
+                  <Border Classes="card" IsVisible="{Binding !SelectedItem.IsStorage}">
+                    <StackPanel>
+                      <TextBlock Classes="label" Text="MEMORY" />
+                      <TextBlock Classes="big" Text="{Binding SelectedItem.MemText}" />
+                      <ProgressBar Value="{Binding SelectedItem.MemPercent}" />
+                      <c:SparkChart Height="48" Margin="0,8,0,0" Maximum="1" Values="{Binding SelectedItem.MemHistory}" Stroke="#4FC3F7" />
+                    </StackPanel>
+                  </Border>
+                  <Border Classes="card">
+                    <StackPanel>
+                      <TextBlock Classes="label" Text="DISK" />
+                      <TextBlock Classes="big" Text="{Binding SelectedItem.DiskText}" />
+                      <ProgressBar Value="{Binding SelectedItem.DiskPercent}" />
+                    </StackPanel>
+                  </Border>
+                  <Border Classes="card" IsVisible="{Binding SelectedItem.IsGuest}">
+                    <StackPanel>
+                      <TextBlock Classes="label" Text="NETWORK" />
+                      <TextBlock Classes="big" FontSize="15" Text="{Binding SelectedItem.NetText}" />
+                      <c:SparkChart Height="48" Margin="0,8,0,0" Values="{Binding SelectedItem.NetInHistory}" Values2="{Binding SelectedItem.NetOutHistory}" Stroke="#81C784" Stroke2="#FFB74D" />
+                    </StackPanel>
+                  </Border>
+                </WrapPanel>
+
+                <!-- key/value info -->
+                <Border Classes="panel" Padding="14,10" Margin="0,0,10,10">
+                  <ItemsControl ItemsSource="{Binding Info}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="api:KeyValueEntry">
+                        <Grid ColumnDefinitions="160,*" Margin="0,3">
+                          <TextBlock Text="{Binding Key}" Classes="muted" />
+                          <SelectableTextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </Border>
+
+                <!-- tables for datacenter / node -->
+                <StackPanel IsVisible="{Binding SelectedItem.IsNodeOrDatacenter}" Spacing="6">
+                  <TextBlock Classes="label" Text="VIRTUAL MACHINES &amp; CONTAINERS" Margin="0,6,0,0" />
+                  <Border Classes="panel" Margin="0,0,10,10">
+                    <ListBox Classes="table" ItemsSource="{Binding Guests}" SelectedItem="{Binding TableSelection}" ItemTemplate="{StaticResource GuestRow}" Background="Transparent" />
+                  </Border>
+                  <TextBlock Classes="label" Text="STORAGE" />
+                  <Border Classes="panel" Margin="0,0,10,10">
+                    <ListBox Classes="table" ItemsSource="{Binding Storages}" SelectedItem="{Binding TableSelection}" ItemTemplate="{StaticResource StorageRow}" Background="Transparent" />
+                  </Border>
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+          </TabItem>
+
+          <!-- ============ CONSOLE ============ -->
+          <TabItem Header="Console" IsVisible="{Binding SelectedItem.IsGuest}">
+            <DockPanel>
+              <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <Button Classes="tool accent" Content="Connect" Command="{Binding OpenConsoleCommand}" IsEnabled="{Binding SelectedItem.CanConsole}" />
+                <Button Classes="tool" Content="Disconnect" Command="{Binding CloseConsoleCommand}" IsEnabled="{Binding IsConsoleConnected}" />
+                <Button Classes="tool" Content="Ctrl+Alt+Del" Command="{Binding SendKeysCommand}" CommandParameter="ctrl-alt-del" IsEnabled="{Binding IsConsoleConnected}" />
+                <DropDownButton Classes="tool" Content="Keys" IsEnabled="{Binding IsConsoleConnected}" Margin="0,0,6,0">
+                  <DropDownButton.Flyout>
+                    <MenuFlyout>
+                      <MenuItem Header="Ctrl+Alt+Backspace" Command="{Binding SendKeysCommand}" CommandParameter="ctrl-alt-bksp" />
+                      <MenuItem Header="Alt+Tab" Command="{Binding SendKeysCommand}" CommandParameter="alt-tab" />
+                      <MenuItem Header="Windows key" Command="{Binding SendKeysCommand}" CommandParameter="win" />
+                      <MenuItem Header="Esc" Command="{Binding SendKeysCommand}" CommandParameter="esc" />
+                      <Separator />
+                      <MenuItem Header="Ctrl+Alt+F1" Command="{Binding SendKeysCommand}" CommandParameter="ctrl-alt-f1" />
+                      <MenuItem Header="Ctrl+Alt+F2" Command="{Binding SendKeysCommand}" CommandParameter="ctrl-alt-f2" />
+                      <MenuItem Header="Ctrl+Alt+F3" Command="{Binding SendKeysCommand}" CommandParameter="ctrl-alt-f3" />
+                      <MenuItem Header="Ctrl+Alt+F7" Command="{Binding SendKeysCommand}" CommandParameter="ctrl-alt-f7" />
+                    </MenuFlyout>
+                  </DropDownButton.Flyout>
+                </DropDownButton>
+                <Button Classes="tool" Content="Type clipboard" ToolTip.Tip="Types the text on your clipboard into the console, key by key" Command="{Binding TypeClipboardCommand}" IsEnabled="{Binding IsConsoleConnected}" />
+                <ToggleButton Classes="tool" Content="Scale to fit" IsChecked="{Binding ConsoleScaleToFit}" Margin="0,0,6,0" />
+                <Button Classes="tool" Content="⤢ Full screen" Click="OnFullScreen" IsEnabled="{Binding IsConsoleConnected}" />
+                <TextBlock Text="{Binding ConsoleStatus}" Classes="muted" VerticalAlignment="Center" Margin="10,0" />
+              </WrapPanel>
+              <Border Classes="panel" ClipToBounds="True">
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                  <c:VncView x:Name="Vnc" Client="{Binding ConsoleClient}" ScaleToFit="{Binding ConsoleScaleToFit}" />
+                </ScrollViewer>
+              </Border>
+            </DockPanel>
+          </TabItem>
+
+          <!-- ============ SNAPSHOTS ============ -->
+          <TabItem Header="Snapshots" IsVisible="{Binding SelectedItem.IsGuest}">
+            <DockPanel>
+              <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <Button Classes="tool accent" Content="Take snapshot" Command="{Binding TakeSnapshotCommand}" />
+                <Button Classes="tool" Content="Roll back" Command="{Binding RollbackSnapshotCommand}" />
+                <Button Classes="tool danger" Content="Delete" Command="{Binding DeleteSnapshotCommand}" />
+                <Button Classes="tool" Content="⟳" Command="{Binding ReloadSnapshotsCommand}" />
+              </WrapPanel>
+              <Border Classes="panel">
+                <ListBox Classes="table" ItemsSource="{Binding Snapshots}" SelectedItem="{Binding SelectedSnapshot}" Background="Transparent">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="api:Snapshot">
+                      <Grid ColumnDefinitions="240,160,90,*">
+                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="1" Text="{Binding TimeText}" Classes="muted" />
+                        <TextBlock Grid.Column="2" Text="{Binding RamText}" Classes="muted" />
+                        <TextBlock Grid.Column="3" Text="{Binding Description}" TextTrimming="CharacterEllipsis" />
+                      </Grid>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </Border>
+            </DockPanel>
+          </TabItem>
+
+          <!-- ============ HARDWARE / OPTIONS ============ -->
+          <TabItem Header="Configuration" IsVisible="{Binding SelectedItem.IsGuest}">
+            <Border Classes="panel" Padding="14,10">
+              <ScrollViewer>
+                <ItemsControl ItemsSource="{Binding Config}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="api:KeyValueEntry">
+                      <Grid ColumnDefinitions="160,*" Margin="0,3">
+                        <TextBlock Text="{Binding Key}" Classes="muted" />
+                        <SelectableTextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" FontFamily="Consolas,Menlo,monospace" FontSize="12" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Border>
+          </TabItem>
+        </TabControl>
+      </DockPanel>
+    </Grid>
+    </Grid>
+  </DockPanel>
+</Window>
