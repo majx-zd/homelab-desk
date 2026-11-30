@@ -11,7 +11,7 @@ public enum ResourceKind { Datacenter, Node, Qemu, Lxc, Storage }
 public sealed class ResourceViewModel : ObservableObject
 {
     private const int HistoryLength = 60;
-    private readonly Queue<double> _cpuHist = new(), _memHist = new(), _netInHist = new(), _netOutHist = new();
+    private readonly List<double> _cpuHist = new(), _memHist = new(), _netInHist = new(), _netOutHist = new();
     private long _lastNetIn = -1, _lastNetOut = -1;
     private DateTime _lastSample;
 
@@ -96,6 +96,10 @@ public sealed class ResourceViewModel : ObservableObject
 
     public string Title => IsGuest ? $"{KindText} {VmId} ({Name}) on {Node}" : IsStorage ? $"Storage '{Name}' on {Node}" : IsNode ? $"Node '{Name}'" : Name;
 
+    public Geometry IconData => Controls.Icons.For(Kind, IsTemplate);
+    public IBrush IconBackground => Controls.Icons.Background(Kind, IsTemplate, IsRunning || IsStorage && Status == "available");
+    public bool ShowStatusDot => Kind is ResourceKind.Node or ResourceKind.Qemu or ResourceKind.Lxc && !IsTemplate;
+
     public IBrush StatusBrush => Status switch
     {
         "running" or "online" or "available" => Brushes.LimeGreen,
@@ -124,9 +128,11 @@ public sealed class ResourceViewModel : ObservableObject
     private string _summary = "";
     public string Summary { get => _summary; set => SetProperty(ref _summary, value); }
 
-    public void SetAggregate(string name, double cpu, double maxCpu, long mem, long maxMem, long disk, long maxDisk, string status)
+    public void SetAggregate(string name, double cpu, double maxCpu, long mem, long maxMem, long disk, long maxDisk, string status,
+        double netIn = 0, double netOut = 0, long uptime = 0)
     {
         Name = name; Cpu = cpu; MaxCpu = maxCpu; Mem = mem; MaxMem = maxMem; Disk = disk; MaxDisk = maxDisk; Status = status;
+        NetInRate = netIn; NetOutRate = netOut; Uptime = uptime;
         PushHistory();
         OnPropertyChanged(string.Empty);
     }
@@ -179,6 +185,18 @@ public sealed class ResourceViewModel : ObservableObject
         OnPropertyChanged(string.Empty); // refresh every binding on this item
     }
 
+    /// <summary>Nodes don't report traffic in /cluster/resources; use the sum of their guests instead.</summary>
+    public void OverrideNet(double inRate, double outRate)
+    {
+        NetInRate = inRate;
+        NetOutRate = outRate;
+        if (_netInHist.Count > 0) { _netInHist[^1] = inRate; _netOutHist[^1] = outRate; }
+        NetInHistory = _netInHist.ToArray();
+        NetOutHistory = _netOutHist.ToArray();
+        OnPropertyChanged(nameof(NetInRate)); OnPropertyChanged(nameof(NetOutRate)); OnPropertyChanged(nameof(NetText));
+        OnPropertyChanged(nameof(NetInHistory)); OnPropertyChanged(nameof(NetOutHistory));
+    }
+
     private void PushHistory()
     {
         Push(_cpuHist, IsRunning ? Cpu : 0);
@@ -190,10 +208,10 @@ public sealed class ResourceViewModel : ObservableObject
         NetInHistory = _netInHist.ToArray();
         NetOutHistory = _netOutHist.ToArray();
 
-        static void Push(Queue<double> q, double v)
+        static void Push(List<double> q, double v)
         {
-            q.Enqueue(v);
-            while (q.Count > HistoryLength) q.Dequeue();
+            q.Add(v);
+            if (q.Count > HistoryLength) q.RemoveAt(0);
         }
     }
 }

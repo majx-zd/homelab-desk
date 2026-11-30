@@ -37,7 +37,7 @@ public partial class MainWindow : Window
         }
 
         if (_vm is not null) await _vm.DisposeAsync();
-        _vm = new MainViewModel(client, new Dialogs(this), _settings.RefreshSeconds);
+        _vm = new MainViewModel(client, new Dialogs(this), _settings);
         DataContext = _vm;
         RootPanel.IsVisible = true;
         Title = $"Proxmox Desk – {client.Host}";

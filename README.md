@@ -3,11 +3,13 @@
 A native desktop manager for **Proxmox VE**, built with .NET 8 and Avalonia (WPF-style XAML + MVVM).
 It shows your whole cluster at a glance and has a built-in VNC console, so you don't need a browser tab.
 
-![main](docs/main.png)
+![overview](docs/overview.png)
 
 ## Features
 
 - **Live overview.** You get a Datacenter → Nodes → VMs / containers / storage tree that refreshes every 3 seconds. It shows CPU, RAM, disk and network usage with live graphs.
+- **Overview tab with configurable tiles** for the datacenter or a single node. Tiles: CPU (history, per node or CPU model/load), Memory (per node or RAM/swap), Storage (every storage, fullest first), Network (live traffic, busiest guests), Guests, Nodes, Top CPU, Top memory, Load & health, Tasks, and Cluster info. Under *Customize tiles* you can show/hide each tile, make it wide, and reorder. The layout is saved.
+- **Vector icons** for the datacenter, nodes, VMs, containers, templates and storage, with a status dot.
 - **Datacenter and node dashboards.** These show totals, nodes online, guests running, a guest table and storage usage. Node pages also show the CPU model, kernel, PVE version, load average and swap.
 - **Power controls for VMs and LXC containers.** You can start, shut down, reboot, stop, reset (VM), pause and resume. Risky actions ask you to confirm first.
 - **Node controls.** You can reboot or shut down a node, with a confirmation step.

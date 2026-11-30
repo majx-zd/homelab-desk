@@ -32,6 +32,15 @@ public sealed class AppSettings
     public List<ConnectionProfile> Profiles { get; set; } = new();
     public string? LastProfile { get; set; }
     public int RefreshSeconds { get; set; } = 3;
+    /// <summary>Overview tile layout, in display order. Null = defaults.</summary>
+    public List<TileConfig>? OverviewTiles { get; set; }
+}
+
+public sealed class TileConfig
+{
+    public string Id { get; set; } = "";
+    public bool Visible { get; set; } = true;
+    public bool Wide { get; set; }
 }
 
 /// <summary>Persists connection profiles to %APPDATA%/ProxmoxDesk/settings.json (or ~/.config on Linux/macOS).</summary>

@@ -9,7 +9,7 @@ namespace ProxmoxDesk.ViewModels;
 
 public partial class MainViewModel : ObservableObject, IAsyncDisposable
 {
-    public const int TabSummary = 0, TabConsole = 1, TabSnapshots = 2, TabConfig = 3;
+    public const int TabOverview = 0, TabSummary = 1, TabConsole = 2, TabSnapshots = 3, TabConfig = 4;
 
     private readonly ProxmoxClient _client;
     private readonly IDialogs _dialogs;
@@ -18,10 +18,15 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     private bool _refreshing;
     private CancellationTokenSource? _detailsCts;
 
-    public MainViewModel(ProxmoxClient client, IDialogs dialogs, int refreshSeconds)
+    private readonly Services.AppSettings _settings;
+
+    public MainViewModel(ProxmoxClient client, IDialogs dialogs, Services.AppSettings settings)
     {
         _client = client;
         _dialogs = dialogs;
+        _settings = settings;
+        var refreshSeconds = settings.RefreshSeconds;
+        LoadTileConfig();
         Root = new ResourceViewModel("datacenter", ResourceKind.Datacenter);
         Root.SetAggregate("Datacenter", 0, 0, 0, 0, 0, 0, "online");
         Tree.Add(Root);
@@ -81,8 +86,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             var tasks = await _client.GetClusterTasksAsync();
             SyncTasks(tasks);
 
-            if (StatusMessage.StartsWith("Connecting") || StatusMessage.StartsWith("Connection lost"))
-                StatusMessage = $"Connected. {DateTime.Now:HH:mm:ss}";
+            await RefreshNodeStatusesAsync();
+            BuildTiles();
+
+            if (StatusMessage.StartsWith("Connecting") || StatusMessage.StartsWith("Connection lost") || StatusMessage.StartsWith("Updated"))
+                StatusMessage = $"Updated {DateTime.Now:HH:mm:ss}";
         }
         catch (Exception ex)
         {
@@ -144,6 +152,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         Sync(Guests, guests);
         Sync(Storages, storages);
 
+        foreach (var n in nodes)
+        {
+            var ng = _items.Values.Where(v => v.IsGuest && v.Node == n.Name).ToList();
+            n.OverrideNet(ng.Sum(g => g.NetInRate), ng.Sum(g => g.NetOutRate));
+        }
+
         // datacenter aggregates
         var online = nodes.Where(n => n.IsRunning).ToList();
         var allGuests = _items.Values.Where(v => v.IsGuest && !v.IsTemplate).ToList();
@@ -151,7 +165,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         Root.SetAggregate("Datacenter",
             online.Sum(n => n.Cpu * n.MaxCpu) / Math.Max(1, online.Sum(n => n.MaxCpu)), online.Sum(n => n.MaxCpu),
             online.Sum(n => n.Mem), online.Sum(n => n.MaxMem),
-            allStorage.Sum(s => s.Disk), allStorage.Sum(s => s.MaxDisk), "online");
+            allStorage.Sum(s => s.Disk), allStorage.Sum(s => s.MaxDisk), "online",
+            nodes.Sum(n => n.NetInRate), nodes.Sum(n => n.NetOutRate), nodes.Count == 0 ? 0 : nodes.Max(n => n.Uptime));
         Root.Summary =
             $"Nodes {online.Count}/{nodes.Count} online  ·  " +
             $"VMs {allGuests.Count(g => g.IsQemu && g.IsRunning)}/{allGuests.Count(g => g.IsQemu)} running  ·  " +
@@ -208,7 +223,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         TableSelection = null;
         if (value is null) return;
-        if (!value.IsGuest && SelectedTab != TabSummary) SelectedTab = TabSummary;
+        if (value.IsNodeOrDatacenter) { if (SelectedTab != TabSummary) SelectedTab = TabOverview; }
+        else if (value.IsStorage || SelectedTab == TabOverview) SelectedTab = TabSummary;
+        BuildTiles();
         if (value.IsNodeOrDatacenter)
         {
             // re-filter the tables for this scope
