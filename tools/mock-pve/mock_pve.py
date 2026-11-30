@@ -210,8 +210,12 @@ def rect(x, y, w, h, color):
     return struct.pack(">HHHHi", x, y, w, h, 0) + color * (w * h)
 
 
+async def vncshell(request):
+    return ok(dict(port="5901", ticket=VNC_TICKET, user="root@pam", cert="", upid=add_task(request.match_info["node"], "vncshell", "")))
+
+
 async def vncwebsocket(request):
-    vid = int(request.match_info["vmid"])
+    vid = int(request.match_info.get("vmid", 0))
     if request.query.get("vncticket") != VNC_TICKET:
         return web.Response(status=401, reason="bad vncticket")
     ws = web.WebSocketResponse(protocols=("binary",))
@@ -229,7 +233,7 @@ async def vncwebsocket(request):
             msg = b"bad password"; await send(struct.pack(">II", 1, len(msg)) + msg); return ws
         await send(struct.pack(">I", 0))
         await rd.read(1)                                # ClientInit
-        name = f"VM {vid} ({guests[vid]['name']})".encode()
+        name = (f"VM {vid} ({guests[vid]['name']})" if vid else f"root@{request.match_info['node']} shell").encode()
         pf = struct.pack(">BBBBHHHBBB3x", 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
         await send(struct.pack(">HH", W, H) + pf + struct.pack(">I", len(name)) + name)
         first = True; frame = 0; typed = []
@@ -289,6 +293,8 @@ def make_app():
     r.add_delete(p + "/nodes/{node}/{type}/{vmid}/snapshot/{snap}", snap_delete)
     r.add_post(p + "/nodes/{node}/{type}/{vmid}/vncproxy", vncproxy)
     r.add_get(p + "/nodes/{node}/{type}/{vmid}/vncwebsocket", vncwebsocket)
+    r.add_post(p + "/nodes/{node}/vncshell", vncshell)
+    r.add_get(p + "/nodes/{node}/vncwebsocket", vncwebsocket)
     return app
 
 

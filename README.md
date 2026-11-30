@@ -12,6 +12,7 @@ It shows your whole cluster at a glance and has a built-in VNC console, so you d
 - **Vector icons** for the datacenter, nodes, VMs, containers, templates and storage, with a status dot.
 - **Datacenter and node dashboards.** These show totals, nodes online, guests running, a guest table and storage usage. Node pages also show the CPU model, kernel, PVE version, load average and swap.
 - **Power controls for VMs and LXC containers.** You can start, shut down, reboot, stop, reset (VM), pause and resume. Risky actions ask you to confirm first.
+- **Node shell.** The *Shell* button opens a root shell on the node inside the app, like *Shell* in the Proxmox web UI (uses `vncshell`).
 - **Node controls.** You can reboot or shut down a node, with a confirmation step.
 - **Snapshots.** You can list snapshots, take one (optionally including RAM for running VMs), roll back and delete.
 - **Configuration view.** It shows the full VM or CT config (disks, NICs, CPU, memory, boot order, etc.).

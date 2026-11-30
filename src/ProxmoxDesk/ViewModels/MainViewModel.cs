@@ -223,7 +223,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         TableSelection = null;
         if (value is null) return;
-        if (value.IsNodeOrDatacenter) { if (SelectedTab != TabSummary) SelectedTab = TabOverview; }
+        if (value.IsNodeOrDatacenter) { if (SelectedTab != TabSummary && !(value.IsNode && SelectedTab == TabConsole)) SelectedTab = TabOverview; }
         else if (value.IsStorage || SelectedTab == TabOverview) SelectedTab = TabSummary;
         BuildTiles();
         if (value.IsNodeOrDatacenter)
@@ -466,16 +466,27 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private async Task OpenConsole()
     {
-        if (SelectedItem is not { IsGuest: true, Node: { } node } g) return;
+        if (SelectedItem is not { } g || !(g.IsGuest || g.IsNode)) return;
         SelectedTab = TabConsole;
         await CloseConsole();
         _consoleTarget = g;
-        ConsoleTitle = $"{g.VmId} ({g.Name})";
-        ConsoleStatus = $"Connecting to {g.Name}…";
+        ConsoleTitle = g.IsNode ? $"shell on {g.Name}" : $"{g.VmId} ({g.Name})";
+        ConsoleStatus = $"Connecting to {ConsoleTitle}…";
         try
         {
-            var proxy = await _client.CreateVncProxyAsync(node, g.ApiType, g.VmId);
-            var ws = await _client.OpenVncWebSocketAsync(node, g.ApiType, g.VmId, proxy);
+            VncProxyInfo proxy;
+            string basePath;
+            if (g.IsNode)
+            {
+                proxy = await _client.CreateNodeShellAsync(g.Name);
+                basePath = $"nodes/{g.Name}";
+            }
+            else
+            {
+                proxy = await _client.CreateVncProxyAsync(g.Node!, g.ApiType, g.VmId);
+                basePath = ProxmoxClient.GuestPath(g.Node!, g.ApiType, g.VmId);
+            }
+            var ws = await _client.OpenVncWebSocketAsync(basePath, proxy);
             var rfb = await RfbClient.ConnectAsync(new WebSocketStream(ws), proxy.Ticket);
             rfb.Disconnected += err => Dispatcher.UIThread.Post(() =>
             {

@@ -75,7 +75,8 @@ public sealed class ResourceViewModel : ObservableObject
     // ---- status helpers
     public bool IsRunning => Status == "running" || Status == "online";
     public bool IsStopped => IsGuest && !IsRunning && !IsTemplate;
-    public bool CanConsole => IsGuest && IsRunning;
+    public bool CanConsole => (IsGuest || IsNode) && IsRunning;
+    public bool HasConsole => IsGuest || IsNode;
     public bool CanSnapshot => IsGuest;
 
     public string Icon => Kind switch

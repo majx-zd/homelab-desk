@@ -12,7 +12,7 @@
   <Window.Resources>
     <!-- Row used in the guest tables (datacenter / node overview) -->
     <DataTemplate x:Key="GuestRow" x:DataType="vm:ResourceViewModel">
-      <Grid ColumnDefinitions="30,70,*,110,90,120,110,110">
+      <Grid ColumnDefinitions="30,70,*,120,90,120,110,110">
         <Panel Width="18" Height="18" VerticalAlignment="Center">
                   <Border CornerRadius="4" Background="{Binding IconBackground}">
                     <PathIcon Data="{Binding IconData}" Width="11" Height="11" Foreground="White" />
@@ -160,6 +160,7 @@
           </WrapPanel>
 
           <WrapPanel IsVisible="{Binding SelectedItem.IsNode}">
+            <Button Classes="tool accent" Content="&gt;__ Shell" ToolTip.Tip="Open a root shell on this node (like Shell in the Proxmox web UI)" Command="{Binding OpenConsoleCommand}" IsEnabled="{Binding SelectedItem.CanConsole}" />
             <Button Classes="tool" Content="⟲ Reboot node" Command="{Binding NodeActionCommand}" CommandParameter="reboot" IsEnabled="{Binding SelectedItem.IsRunning}" />
             <Button Classes="tool danger" Content="⏻ Shut down node" Command="{Binding NodeActionCommand}" CommandParameter="shutdown" IsEnabled="{Binding SelectedItem.IsRunning}" />
           </WrapPanel>
@@ -323,7 +324,7 @@
           </TabItem>
 
           <!-- ============ CONSOLE ============ -->
-          <TabItem Header="Console" IsVisible="{Binding SelectedItem.IsGuest}">
+          <TabItem Header="Console" IsVisible="{Binding SelectedItem.HasConsole}">
             <DockPanel>
               <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                 <Button Classes="tool accent" Content="Connect" Command="{Binding OpenConsoleCommand}" IsEnabled="{Binding SelectedItem.CanConsole}" />

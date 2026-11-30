@@ -270,8 +270,17 @@ public sealed class ProxmoxClient : IDisposable
 
     // ---------------------------------------------------------------- console
 
+    /// <summary>API base path of a guest, e.g. nodes/pve1/qemu/100.</summary>
+    public static string GuestPath(string node, string type, int vmid) => $"nodes/{node}/{type}/{vmid}";
+
+    /// <summary>Starts a VNC proxy for a guest console. Connect with <see cref="OpenVncWebSocketAsync"/> using the same base path.</summary>
     public Task<VncProxyInfo> CreateVncProxyAsync(string node, string type, int vmid, CancellationToken ct = default)
-        => PostAndDeserializeAsync<VncProxyInfo>($"nodes/{node}/{type}/{vmid}/vncproxy",
+        => PostAndDeserializeAsync<VncProxyInfo>(GuestPath(node, type, vmid) + "/vncproxy",
+            new Dictionary<string, string> { ["websocket"] = "1" }, ct);
+
+    /// <summary>Starts a root shell on the node (same as the Shell button in the Proxmox web UI). Base path: nodes/{node}.</summary>
+    public Task<VncProxyInfo> CreateNodeShellAsync(string node, CancellationToken ct = default)
+        => PostAndDeserializeAsync<VncProxyInfo>($"nodes/{node}/vncshell",
             new Dictionary<string, string> { ["websocket"] = "1" }, ct);
 
     private async Task<T> PostAndDeserializeAsync<T>(string path, IDictionary<string, string> form, CancellationToken ct)
@@ -281,7 +290,7 @@ public sealed class ProxmoxClient : IDisposable
     }
 
     /// <summary>Opens the vncwebsocket for a guest. The returned socket carries raw RFB traffic.</summary>
-    public async Task<ClientWebSocket> OpenVncWebSocketAsync(string node, string type, int vmid, VncProxyInfo proxy, CancellationToken ct = default)
+    public async Task<ClientWebSocket> OpenVncWebSocketAsync(string basePath, VncProxyInfo proxy, CancellationToken ct = default)
     {
         var ws = new ClientWebSocket();
         ws.Options.AddSubProtocol("binary");
@@ -295,7 +304,7 @@ public sealed class ProxmoxClient : IDisposable
             ws.Options.Cookies.Add(new Cookie("PVEAuthCookie", Uri.EscapeDataString(_ticket), "/", _profile.Host));
         }
 
-        var uri = new Uri($"wss://{_profile.Host}:{_profile.Port}/api2/json/nodes/{node}/{type}/{vmid}/vncwebsocket" +
+        var uri = new Uri($"wss://{_profile.Host}:{_profile.Port}/api2/json/{basePath}/vncwebsocket" +
                           $"?port={proxy.Port}&vncticket={Uri.EscapeDataString(proxy.Ticket)}");
         await ws.ConnectAsync(uri, ct);
         return ws;
