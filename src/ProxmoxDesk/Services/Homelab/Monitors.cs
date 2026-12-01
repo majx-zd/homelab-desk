@@ -36,7 +36,7 @@ public static class MonitorFactory
     {
         ServiceType.Synology => new SynologyMonitor(c, secret ?? ""),
         ServiceType.Jellyfin => new JellyfinMonitor(c, secret ?? ""),
-        ServiceType.ServerExporter => new ExporterMonitor(c),
+        ServiceType.ServerExporter => new ExporterMonitor(c, secret),
         ServiceType.Http => new HttpMonitor(c),
         ServiceType.Ping => new PingMonitor(c),
         ServiceType.WindowsWmi => new WmiMonitor(c, secret ?? ""),
@@ -138,7 +138,9 @@ public sealed class SynologyMonitor : IServiceMonitor
             102 or 103 or 104 => "This DSM version doesn't offer the requested API",
             401 => "Account disabled",
             402 => "Permission denied (use an administrator account)",
-            403 or 404 or 406 => "Account uses 2-step verification; use an account without it",
+            403 => "2-step verification is on for this account. Click Edit, type the current 6-digit code in '2-step code' and Save. Proxmox Desk then remembers this device.",
+            404 => "The 2-step code was wrong or expired. Click Edit and enter a fresh code.",
+            406 => "DSM enforces 2-step verification for this account but it isn't set up yet. Finish setup in DSM first, then enter a code here.",
             105 => "Permission denied (use an administrator account)",
             106 or 107 or 119 => "Session expired",
             _ => $"DSM error {code}",
@@ -146,16 +148,37 @@ public sealed class SynologyMonitor : IServiceMonitor
         public int Code { get; }
     }
 
+    /// <summary>One-time 2-step code typed in the dialog. Used once, to obtain a device token.</summary>
+    public string? OtpCode { get; set; }
+    /// <summary>Device token DSM returned after a successful 2-step login ("trust this device").</summary>
+    public string? DeviceId { get; private set; }
+    public const string DeviceName = "ProxmoxDesk";
+
     private async Task Login(CancellationToken ct)
     {
         _sid = null;
         var args = $"&account={Uri.EscapeDataString(_c.Username)}&passwd={Uri.EscapeDataString(_password)}&session=ProxmoxDesk&format=sid";
+        var otp = OtpCode?.Trim().Replace(" ", "");
+        if (!string.IsNullOrEmpty(otp))
+            args += $"&otp_code={Uri.EscapeDataString(otp)}&enable_device_token=yes&device_name={DeviceName}";
+        else if (!string.IsNullOrEmpty(DeviceId ??= ProfileStore.Unprotect(_c.ProtectedDeviceId)))
+            args += $"&device_name={DeviceName}&device_id={Uri.EscapeDataString(DeviceId!)}";
+        var legacy = args.Contains("device_") ? 6 : 3;   // 2-step / device tokens need Auth v6
         JsonElement d;
         try { d = await Call("SYNO.API.Auth", 6, "login", ct, "entry.cgi", args); }        // DSM 7
-        catch (SynologyException e) when (e.Code is < 400 or > 410) { d = await Call("SYNO.API.Auth", 3, "login", ct, "auth.cgi", args); } // DSM 6
-        catch (HttpRequestException) { d = await Call("SYNO.API.Auth", 3, "login", ct, "auth.cgi", args); }
+        catch (SynologyException e) when (e.Code is < 400 or > 410) { d = await Call("SYNO.API.Auth", legacy, "login", ct, "auth.cgi", args); } // DSM 6
+        catch (HttpRequestException) { d = await Call("SYNO.API.Auth", legacy, "login", ct, "auth.cgi", args); }
+        finally { OtpCode = null; }   // a code works only once
         _sid = d.GetProperty("sid").GetString();
+        if (d.TryGetProperty("did", out var did) && did.GetString() is { Length: > 0 } newDid)
+        {
+            DeviceId = newDid;
+            DeviceTokenIssued?.Invoke(newDid);
+        }
     }
+
+    /// <summary>Raised when DSM hands out a new device token, so it can be saved with the service.</summary>
+    public event Action<string>? DeviceTokenIssued;
 
     public async Task<ServiceSnapshot> PollAsync(CancellationToken ct)
     {
@@ -374,7 +397,26 @@ public sealed class ExporterMonitor : IServiceMonitor
     private static readonly Regex Line = new(@"^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{([^}]*)\})?\s+(\S+)", RegexOptions.Compiled);
     private static readonly Regex Label = new(@"(\w+)=""((?:[^""\\]|\\.)*)""", RegexOptions.Compiled);
 
-    public ExporterMonitor(ServiceConfig c) { _c = c; _http = MonitorFactory.Http(c); }
+    private readonly string? _secret;
+    private WmiMonitor? _wmi;
+
+    public ExporterMonitor(ServiceConfig c, string? secret = null) { _c = c; _secret = secret; _http = MonitorFactory.Http(c); }
+
+    /// <summary>No exporter installed but the tile has a Windows login: read the same numbers over WMI instead.</summary>
+    private async Task<ServiceSnapshot?> TryWmi(CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(_c.Username) || string.IsNullOrEmpty(_secret)) return null;
+        if (_wmi is null)
+        {
+            var host = Uri.TryCreate(MonitorFactory.BaseUrl(_c), UriKind.Absolute, out var u) ? u.Host : _c.Url;
+            var wc = new ServiceConfig { Type = ServiceType.WindowsWmi, Name = _c.Name, Host = host, Username = _c.Username };
+            _wmi = new WmiMonitor(wc, _secret);
+        }
+        var snap = await _wmi.PollAsync(ct);
+        if (snap.Status == ServiceStatus.Down) return snap;
+        snap.Subtitle = string.IsNullOrEmpty(snap.Subtitle) ? "via WMI (no exporter)" : snap.Subtitle + " · via WMI";
+        return snap;
+    }
 
     private sealed record Sample(string Name, Dictionary<string, string> Labels, double Value);
 
@@ -405,6 +447,11 @@ public sealed class ExporterMonitor : IServiceMonitor
             try { text = await _http.GetStringAsync(url, ct); }
             catch (Exception ex) when (!ct.IsCancellationRequested && ex is TaskCanceledException or HttpRequestException { StatusCode: null })
             {
+                if (await TryWmi(ct) is { } viaWmi)
+                {
+                    if (viaWmi.Status != ServiceStatus.Down) return viaWmi;
+                    return ServiceSnapshot.Down($"No windows_exporter on {url}, and the Windows login failed too: {viaWmi.Subtitle}");
+                }
                 return ServiceSnapshot.Down($"Nothing answered on {url} ({MonitorFactory.Describe(ex)}). Install windows_exporter on the server and allow TCP 9182 in its firewall, or use the 'Windows server (user + password)' type instead.");
             }
             var samples = Parse(text);
@@ -502,7 +549,7 @@ public sealed class ExporterMonitor : IServiceMonitor
             uname is null ? "Linux" : $"Linux {uname.Labels.GetValueOrDefault("release")}", uname?.Labels.GetValueOrDefault("nodename") ?? "");
     }
 
-    public void Dispose() => _http.Dispose();
+    public void Dispose() { _http.Dispose(); _wmi?.Dispose(); }
 }
 
 // ===================================================================== HTTP / ping / TCP

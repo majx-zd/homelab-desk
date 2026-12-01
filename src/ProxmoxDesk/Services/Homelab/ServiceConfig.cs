@@ -19,6 +19,8 @@ public sealed class ServiceConfig
     /// <summary>Password (Synology) or API key (Jellyfin), protected like connection secrets.</summary>
     public string? ProtectedSecret { get; set; }
     public bool AllowSelfSigned { get; set; }
+    /// <summary>Synology device token from a 2-step login, protected like the password.</summary>
+    public string? ProtectedDeviceId { get; set; }
     /// <summary>HTTP check: text that must appear in the response (optional).</summary>
     public string Keyword { get; set; } = "";
     public int IntervalSeconds { get; set; } = 10;

@@ -15,13 +15,16 @@ internal static class ServiceDialog
     private static string Help(ServiceType t) => t switch
     {
         ServiceType.Synology =>
-            "DSM address, e.g. https://nas.lan:5001 or http://192.168.1.20:5000. Use an administrator account without 2-step verification " +
-            "(a dedicated 'monitor' admin user is a good idea). Shows CPU, RAM, network, temperature, volumes and every disk.",
+            "DSM address, e.g. https://nas.lan:5001 or http://192.168.1.20:5000, and an administrator account. " +
+            "If the account uses 2-step verification, type the current code from your authenticator app in '2-step code' and press Test or Save once: " +
+            "Proxmox Desk then remembers this device and won't ask again. Shows CPU, RAM, network, temperature, volumes and every disk.",
         ServiceType.Jellyfin =>
             "Jellyfin address, e.g. http://st50:8096 (Tailscale names work). Create an API key in Jellyfin: Dashboard › API Keys › +. " +
             "Shows active streams, transcoding, sessions and library counts.",
         ServiceType.ServerExporter =>
             "Host health (CPU, RAM, disks, network, uptime) from a metrics exporter.\n" +
+            "No exporter installed? Fill in the Windows user and password below and Proxmox Desk reads the same numbers over WMI instead " +
+            "(or pick the 'Windows server (user + password)' type).\n" +
             "Windows Server: install windows_exporter (github.com/prometheus-community/windows_exporter) and use http://st50:9182.\n" +
             "Linux: install prometheus-node-exporter and use http://host:9100.",
         ServiceType.WindowsWmi =>
@@ -51,6 +54,8 @@ internal static class ServiceDialog
         var port = new NumericUpDown { Minimum = 0, Maximum = 65535, Value = c?.Port ?? 0, FormatString = "0", ShowButtonSpinner = false, Width = 110 };
         var user = new TextBox { Watermark = "DSM user name", Text = c?.Username ?? "" };
         var secret = new TextBox { PasswordChar = '●', Text = ProfileStore.Unprotect(c?.ProtectedSecret) ?? "" };
+        var otp = new TextBox { Watermark = c?.ProtectedDeviceId is null ? "Only if the account uses 2-step verification" : "This device is already trusted (leave empty)", MaxLength = 10 };
+        string? deviceId = ProfileStore.Unprotect(c?.ProtectedDeviceId);
         var selfSigned = new CheckBox { Content = "Allow self-signed certificate", IsChecked = c?.AllowSelfSigned ?? false };
         var keyword = new TextBox { Watermark = "Text the page must contain (optional)", Text = c?.Keyword ?? "" };
         var interval = new NumericUpDown { Minimum = 3, Maximum = 3600, Value = c?.IntervalSeconds ?? 10, FormatString = "0", Width = 110 };
@@ -70,6 +75,7 @@ internal static class ServiceDialog
         var userRow = Labeled("User", user);
         var secretRow = Labeled("Password", secret);
         var keywordRow = Labeled("Keyword", keyword);
+        var otpRow = Labeled("2-step code", otp);
 
         void Refresh()
         {
@@ -83,10 +89,11 @@ internal static class ServiceDialog
             portRow.IsVisible = t is ServiceType.Tcp or ServiceType.WindowsWmi;
             userRow.IsVisible = t is ServiceType.Synology or ServiceType.WindowsWmi or ServiceType.ServerExporter;
             rdpRow.IsVisible = t is ServiceType.WindowsWmi or ServiceType.ServerExporter;
-            ((TextBlock)userRow.Children[0]).Text = t == ServiceType.ServerExporter ? "RDP user" : "User";
+            otpRow.IsVisible = t == ServiceType.Synology;
+            ((TextBlock)userRow.Children[0]).Text = t == ServiceType.ServerExporter ? "Windows user" : "User";
             user.Watermark = t == ServiceType.WindowsWmi ? "Administrator or DOMAIN\\user" : "DSM user name";
             secretRow.IsVisible = t is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.WindowsWmi or ServiceType.ServerExporter;
-            ((TextBlock)secretRow.Children[0]).Text = t switch { ServiceType.Jellyfin => "API key", ServiceType.ServerExporter => "RDP password", _ => "Password" };
+            ((TextBlock)secretRow.Children[0]).Text = t switch { ServiceType.Jellyfin => "API key", ServiceType.ServerExporter => "Windows password", _ => "Password" };
             keywordRow.IsVisible = t == ServiceType.Http;
         }
         type.SelectionChanged += (_, _) => Refresh();
@@ -108,6 +115,7 @@ internal static class ServiceDialog
             Wide = wide.IsChecked == true,
             EnableRdp = rdp.IsChecked == true,
             RdpPort = (int)(rdpPort.Value ?? 3389),
+            ProtectedDeviceId = ProfileStore.Protect(deviceId),
         };
 
         string? Validate(ServiceConfig s)
@@ -122,6 +130,18 @@ internal static class ServiceDialog
             return null;
         }
 
+        void PrepareOtp(SynologyMonitor syn)
+        {
+            if (string.IsNullOrWhiteSpace(otp.Text)) return;
+            syn.OtpCode = otp.Text;
+            otp.Text = "";   // each code works once
+            syn.DeviceTokenIssued += did =>
+            {
+                deviceId = did;
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => otp.Watermark = "This device is now trusted (leave empty)");
+            };
+        }
+
         test.Click += async (_, _) =>
         {
             var s = Build();
@@ -132,6 +152,7 @@ internal static class ServiceDialog
             try
             {
                 using var mon = MonitorFactory.Create(s, secret.Text);
+                if (mon is SynologyMonitor syn) PrepareOtp(syn);
                 var snap = await mon.PollAsync(CancellationToken.None);
                 if (s.Type is ServiceType.ServerExporter) { await Task.Delay(1500); snap = await mon.PollAsync(CancellationToken.None); }
                 result.Text = $"{snap.Status}: {snap.Value}\n{snap.Subtitle}";
@@ -155,7 +176,7 @@ internal static class ServiceDialog
             Spacing = 8,
             Children =
             {
-                Labeled("Type", type), help, Labeled("Name", name), urlRow, hostRow, portRow, userRow, secretRow, keywordRow,
+                Labeled("Type", type), help, Labeled("Name", name), urlRow, hostRow, portRow, userRow, secretRow, otpRow, keywordRow,
                 selfSigned, rdpRow, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { Labeled("Check every (s)", interval, 110), wide } },
                 result, buttons,
             },
@@ -169,10 +190,31 @@ internal static class ServiceDialog
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new Border { Padding = new Thickness(20), Child = panel },
         };
-        ok.Click += (_, _) =>
+        ok.Click += async (_, _) =>
         {
             var s = Build();
             if (Validate(s) is { } err) { result.Text = err; result.Foreground = Brushes.IndianRed; result.IsVisible = true; return; }
+            if (s.Type == ServiceType.Synology && !string.IsNullOrWhiteSpace(otp.Text))
+            {
+                // Sign in once with the code so DSM issues a device token, then save it with the service.
+                result.IsVisible = true; result.Foreground = Brushes.Gray; result.Text = "Signing in with the 2-step code…";
+                ok.IsEnabled = false;
+                try
+                {
+                    using var mon = new SynologyMonitor(s, secret.Text ?? "");
+                    var before = deviceId;
+                    PrepareOtp(mon);
+                    var snap = await mon.PollAsync(CancellationToken.None);
+                    if (deviceId is null || deviceId == before)
+                    {
+                        result.Text = snap.Status == ServiceStatus.Down ? $"Not saved: {snap.Subtitle}" : "DSM didn't return a device token. Check 'Allow trusted devices' in DSM.";
+                        result.Foreground = Brushes.IndianRed;
+                        return;
+                    }
+                    s = Build();
+                }
+                finally { ok.IsEnabled = true; }
+            }
             w.Close(s);
         };
         cancel.Click += (_, _) => w.Close(null);

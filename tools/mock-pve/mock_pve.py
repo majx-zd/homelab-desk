@@ -277,7 +277,7 @@ async def vncwebsocket(request):
 
 
 # ---------------------------------------------------------------- fake Synology DSM, Jellyfin, windows_exporter
-# Synology: user "monitor" / "nas-pass".  Jellyfin API key: "jf-key".  windows_exporter: /metrics
+# Synology: user "monitor" / "nas-pass" (or 2-step "admin2fa" / "nas-pass", code 123456).  Jellyfin API key: "jf-key".  windows_exporter: /metrics
 
 def syno(data=None, ok=True, code=0):
     return web.json_response({"success": True, "data": data} if ok else {"success": False, "error": {"code": code}})
@@ -287,6 +287,18 @@ async def syno_auth(request):
     q = request.query
     if q.get("account") == "monitor" and q.get("passwd") == "nas-pass":
         return syno({"sid": "mock-sid"})
+    # 2-step account: "admin2fa" / "nas-pass", code 123456, then device token "mock-did"
+    if q.get("account") == "admin2fa" and q.get("passwd") == "nas-pass":
+        if q.get("device_id") == "mock-did" and q.get("device_name"):
+            return syno({"sid": "mock-sid"})
+        if q.get("otp_code"):
+            if q.get("otp_code") != "123456":
+                return syno(ok=False, code=404)
+            data = {"sid": "mock-sid"}
+            if q.get("enable_device_token") == "yes":
+                data["did"] = "mock-did"
+            return syno(data)
+        return syno(ok=False, code=403)
     return syno(ok=False, code=400)
 
 
