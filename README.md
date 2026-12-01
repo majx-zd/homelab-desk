@@ -105,3 +105,7 @@ Log in with `root` / `secret` (realm `pam`), or the token `root@pam!desk` / `111
 - Faster VNC encodings (Tight/ZRLE). Raw + CopyRect is fine on a LAN but heavy over slow links.
 - The LXC console uses Proxmox's VNC terminal. An xterm.js-style `termproxy` view would add copy and paste.
 - Firewall, Ceph, HA and replication views.
+
+## Releases
+
+Every time the `<Version>` in `src/HomelabDesk/HomelabDesk.csproj` changes on `main`, the *Release* GitHub Action builds `HomelabDesk.exe` and publishes it as a release (tag `vX.Y.Z`) with the Windows zip attached.

@@ -1,0 +1,49 @@
+# Builds the Windows exe and publishes a GitHub release whenever the <Version> in
+# src/HomelabDesk/HomelabDesk.csproj changes on main (e.g. 1.5.0 -> tag v1.5.0).
+# A release that already exists is left alone. You can also run it by hand from the Actions tab.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", ".github/workflows/release.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: ver
+        run: |
+          v=$(grep -oP '(?<=<Version>)[^<]+' src/HomelabDesk/HomelabDesk.csproj)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "short=$(echo "$v" | sed -E 's/\.0$//')" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" >/dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - uses: actions/setup-dotnet@v4
+        if: steps.ver.outputs.exists == 'false'
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build Windows exe
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          dotnet publish src/HomelabDesk -c Release -r win-x64 --self-contained true \
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/win-x64
+          cd publish/win-x64 && zip -9 "../../HomelabDesk-v${{ steps.ver.outputs.short }}-win-x64.zip" HomelabDesk.exe
+
+      - name: Create release
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          gh release create "v${{ steps.ver.outputs.version }}" "HomelabDesk-v${{ steps.ver.outputs.short }}-win-x64.zip" \
+            --target "${{ github.sha }}" --title "Homelab Desk v${{ steps.ver.outputs.short }}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
