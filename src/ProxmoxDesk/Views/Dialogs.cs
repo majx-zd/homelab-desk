@@ -95,6 +95,9 @@ public sealed class Dialogs : IDialogs
         await w.ShowDialog(_owner);
     }
 
+    public Task<Services.Homelab.ServiceConfig?> EditServiceAsync(Services.Homelab.ServiceConfig? existing)
+        => ServiceDialog.ShowAsync(_owner, existing);
+
     public async Task<string?> GetClipboardTextAsync()
         => _owner.Clipboard is { } cb ? await cb.TryGetTextAsync() : null;
 

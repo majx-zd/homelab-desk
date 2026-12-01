@@ -5,6 +5,8 @@ Fake Proxmox VE API server for developing/testing Proxmox Desk without a real cl
   pip install aiohttp pycryptodome
   python3 mock_pve.py            # https://localhost:8006, self-signed cert
   login: root / secret (realm pam)   or token  root@pam!desk / 11111111-2222-3333-4444-555555555555
+  Homelab tab: Synology https://localhost:8006 (monitor / nas-pass), Jellyfin https://localhost:8006 (API key jf-key),
+               windows_exporter https://localhost:8006/metrics  (tick "Allow self-signed certificate")
 
 Implements the subset of the API the app uses, plus a small VNC (RFB 3.8) server on the
 vncwebsocket endpoint that draws a test pattern and echoes mouse clicks / typed keys.
@@ -274,6 +276,90 @@ async def vncwebsocket(request):
     return ws
 
 
+# ---------------------------------------------------------------- fake Synology DSM, Jellyfin, windows_exporter
+# Synology: user "monitor" / "nas-pass".  Jellyfin API key: "jf-key".  windows_exporter: /metrics
+
+def syno(data=None, ok=True, code=0):
+    return web.json_response({"success": True, "data": data} if ok else {"success": False, "error": {"code": code}})
+
+
+async def syno_auth(request):
+    q = request.query
+    if q.get("account") == "monitor" and q.get("passwd") == "nas-pass":
+        return syno({"sid": "mock-sid"})
+    return syno(ok=False, code=400)
+
+
+async def syno_entry(request):
+    q = request.query
+    if q.get("_sid") != "mock-sid":
+        return syno(ok=False, code=119)
+    api = q.get("api")
+    if api == "SYNO.Core.System.Utilization":
+        return syno({"cpu": {"user_load": random.randint(3, 20), "system_load": random.randint(1, 6), "other_load": 1},
+                     "memory": {"real_usage": random.randint(30, 40), "total_real": 8 * 1024 * 1024, "avail_real": 5 * 1024 * 1024},
+                     "network": [{"device": "total", "rx": random.randint(100_000, 9_000_000), "tx": random.randint(50_000, 3_000_000)}]})
+    if api == "SYNO.Core.System":
+        return syno({"model": "DS920+", "firmware_ver": "DSM 7.2.2-72806 Update 3", "sys_temp": 41, "up_time": "2235:16:33", "ram_size": 8192})
+    if api == "SYNO.Storage.CGI.Storage":
+        return syno({"volumes": [{"display_name": "Volume 1", "vol_path": "/volume1", "status": "normal", "size": {"total": str(21 * 2**40), "used": str(14 * 2**40)}},
+                                 {"display_name": "Volume 2", "vol_path": "/volume2", "status": "normal", "size": {"total": str(2 * 2**40), "used": str(int(1.86 * 2**40))}}],
+                     "disks": [{"name": "Drive 1", "model": "WD80EFZZ", "temp": 36, "status": "normal", "smart_status": "normal"},
+                               {"name": "Drive 2", "model": "WD80EFZZ", "temp": 37, "status": "normal", "smart_status": "normal"},
+                               {"name": "Drive 3", "model": "ST8000VN004", "temp": 39, "status": "normal", "smart_status": "normal"},
+                               {"name": "M.2 Drive 1", "model": "SNV2S1000G", "temp": 48, "status": "normal", "smart_status": "normal"}]})
+    return syno(ok=False, code=102)
+
+
+def jf_ok(request):
+    return request.headers.get("X-Emby-Token") == "jf-key"
+
+
+async def jf_info(request):
+    if not jf_ok(request): return web.Response(status=401)
+    return web.json_response({"ServerName": "ST50", "Version": "10.10.3", "OperatingSystem": "Windows", "HasPendingRestart": False, "HasUpdateAvailable": False})
+
+
+async def jf_sessions(request):
+    if not jf_ok(request): return web.Response(status=401)
+    return web.json_response([
+        {"UserName": "alice", "DeviceName": "Living room TV", "NowPlayingItem": {"Name": "The Long Night", "SeriesName": "Game of Thrones"}, "PlayState": {"IsPaused": False, "PlayMethod": "DirectPlay"}},
+        {"UserName": "ana", "DeviceName": "iPhone", "NowPlayingItem": {"Name": "Dune: Part Two"}, "PlayState": {"IsPaused": True, "PlayMethod": "Transcode"}},
+        {"UserName": "alice", "DeviceName": "Chrome", "PlayState": {}},
+    ])
+
+
+async def jf_counts(request):
+    if not jf_ok(request): return web.Response(status=401)
+    return web.json_response({"MovieCount": 812, "SeriesCount": 94, "EpisodeCount": 4211, "AlbumCount": 120, "SongCount": 2310, "BookCount": 0})
+
+
+_cpu = {"idle": 0.0, "user": 0.0}
+async def win_metrics(_):
+    for c in range(4):
+        pass
+    _cpu["idle"] += random.uniform(6, 9); _cpu["user"] += random.uniform(1, 4)
+    boot = int(time.time()) - 6 * 86400 - 3600
+    lines = [
+        '# HELP windows_cpu_time_total Time that processor spent in different modes',
+        f'windows_cpu_time_total{{core="0,0",mode="idle"}} {_cpu["idle"]:.3f}',
+        f'windows_cpu_time_total{{core="0,0",mode="user"}} {_cpu["user"]:.3f}',
+        'windows_cs_physical_memory_bytes 3.4359738368e+10',
+        f'windows_os_physical_memory_free_bytes {random.uniform(1.5e10, 1.7e10):.0f}',
+        f'windows_system_system_up_time {boot}',
+        'windows_os_info{build_number="26100",major_version="10",minor_version="0",product="Microsoft Windows Server 2025 Standard",version="10.0.26100"} 1',
+        'windows_os_hostname{domain="",fqdn="ST50",hostname="ST50"} 1',
+        f'windows_net_bytes_received_total{{nic="Intel_R_ Ethernet"}} {time.time() * 3e6:.0f}',
+        f'windows_net_bytes_sent_total{{nic="Intel_R_ Ethernet"}} {time.time() * 9e6:.0f}',
+        'windows_logical_disk_size_bytes{volume="C:"} 4.99e+11',
+        'windows_logical_disk_free_bytes{volume="C:"} 3.21e+11',
+        'windows_logical_disk_size_bytes{volume="D:"} 8.0e+12',
+        'windows_logical_disk_free_bytes{volume="D:"} 1.9e+12',
+        'windows_logical_disk_size_bytes{volume="HarddiskVolume1"} 1.0e+08',
+    ]
+    return web.Response(text="\n".join(lines) + "\n", content_type="text/plain")
+
+
 def make_app():
     app = web.Application(middlewares=[auth_mw])
     r = app.router
@@ -295,6 +381,12 @@ def make_app():
     r.add_get(p + "/nodes/{node}/{type}/{vmid}/vncwebsocket", vncwebsocket)
     r.add_post(p + "/nodes/{node}/vncshell", vncshell)
     r.add_get(p + "/nodes/{node}/vncwebsocket", vncwebsocket)
+    r.add_get("/webapi/auth.cgi", syno_auth)
+    r.add_get("/webapi/entry.cgi", syno_entry)
+    r.add_get("/System/Info", jf_info)
+    r.add_get("/Sessions", jf_sessions)
+    r.add_get("/Items/Counts", jf_counts)
+    r.add_get("/metrics", win_metrics)
     return app
 
 

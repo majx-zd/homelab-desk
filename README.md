@@ -9,6 +9,14 @@ It shows your whole cluster at a glance and has a built-in VNC console, so you d
 
 - **Live overview.** You get a Datacenter → Nodes → VMs / containers / storage tree that refreshes every 3 seconds. It shows CPU, RAM, disk and network usage with live graphs.
 - **Overview tab with configurable tiles** for the datacenter or a single node. Tiles: CPU (history, per node or CPU model/load), Memory (per node or RAM/swap), Storage (every storage, fullest first), Network (live traffic, busiest guests), Guests, Nodes, Top CPU, Top memory, Load & health, Tasks, and Cluster info. Under *Customize tiles* you can show/hide each tile, make it wide, and reorder. The layout is saved.
+- **Homelab tab.** Monitor everything else on your network next to Proxmox. Click *+ Add service* and pick a type:
+  - **Synology NAS** (DSM API): CPU, RAM, network, temperature, uptime, every volume and every disk with temperature and SMART status. Use an admin account without 2-step verification.
+  - **Jellyfin**: active streams (who, what, direct play or transcode, paused), sessions and library counts. Needs an API key from *Dashboard › API Keys*.
+  - **Windows / Linux server**: CPU, RAM, disks, network and uptime from [windows_exporter](https://github.com/prometheus-community/windows_exporter) (port 9182) or node_exporter (port 9100).
+  - **Website / HTTP**: status code, response time, optional keyword and TLS certificate expiry.
+  - **Ping** and **TCP port** checks.
+
+  Each service gets a live tile with an UP / WARNING / DOWN badge, a graph, availability and a "since" time. You can edit, remove and reorder tiles, and the *Test* button in the dialog checks the settings before saving. Tailscale host names and IPs work like any other host.
 - **Vector icons** for the datacenter, nodes, VMs, containers, templates and storage, with a status dot.
 - **Datacenter and node dashboards.** These show totals, nodes online, guests running, a guest table and storage usage. Node pages also show the CPU model, kernel, PVE version, load average and swap.
 - **Power controls for VMs and LXC containers.** You can start, shut down, reboot, stop, reset (VM), pause and resume. Risky actions ask you to confirm first.

@@ -1,0 +1,566 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using ProxmoxDesk.ViewModels;
+
+namespace ProxmoxDesk.Services.Homelab;
+
+/// <summary>Result of one poll of a service.</summary>
+public sealed class ServiceSnapshot
+{
+    public ServiceStatus Status { get; set; } = ServiceStatus.Up;
+    public string Value { get; set; } = "";
+    public string Subtitle { get; set; } = "";
+    public double? Percent { get; set; }
+    /// <summary>Value pushed into the tile's graph (e.g. CPU fraction or latency ms).</summary>
+    public double? Metric { get; set; }
+    public double? Metric2 { get; set; }
+    /// <summary>Graph scale: 1 for fractions, 0 = auto.</summary>
+    public double MetricMax { get; set; }
+    public List<TileRow> Rows { get; } = new();
+
+    public static ServiceSnapshot Down(string error) => new() { Status = ServiceStatus.Down, Value = "Offline", Subtitle = error };
+}
+
+public interface IServiceMonitor : IDisposable
+{
+    Task<ServiceSnapshot> PollAsync(CancellationToken ct);
+}
+
+public static class MonitorFactory
+{
+    public static IServiceMonitor Create(ServiceConfig c, string? secret) => c.Type switch
+    {
+        ServiceType.Synology => new SynologyMonitor(c, secret ?? ""),
+        ServiceType.Jellyfin => new JellyfinMonitor(c, secret ?? ""),
+        ServiceType.ServerExporter => new ExporterMonitor(c),
+        ServiceType.Http => new HttpMonitor(c),
+        ServiceType.Ping => new PingMonitor(c),
+        _ => new TcpMonitor(c),
+    };
+
+    internal static HttpClient Http(ServiceConfig c, Action<DateTime>? certExpiry = null)
+    {
+        var handler = new HttpClientHandler
+        {
+            ServerCertificateCustomValidationCallback = (_, cert, _, errors) =>
+            {
+                if (cert is not null) certExpiry?.Invoke(cert.NotAfter);
+                return errors == System.Net.Security.SslPolicyErrors.None || c.AllowSelfSigned;
+            },
+        };
+        return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
+    }
+
+    internal static string BaseUrl(ServiceConfig c)
+    {
+        var u = c.Url.Trim().TrimEnd('/');
+        if (!u.Contains("://")) u = "http://" + u;
+        return u;
+    }
+
+    internal static string Describe(Exception ex) => ex switch
+    {
+        TaskCanceledException => "Timed out",
+        HttpRequestException h when h.InnerException is System.Security.Authentication.AuthenticationException =>
+            "Certificate not trusted (tick 'Allow self-signed certificate')",
+        HttpRequestException h => h.Message,
+        _ => ex.Message,
+    };
+}
+
+// ===================================================================== Synology
+
+/// <summary>Synology DSM Web API: system info, CPU/RAM/network utilisation, volumes and disks.</summary>
+public sealed class SynologyMonitor : IServiceMonitor
+{
+    private readonly ServiceConfig _c;
+    private readonly string _password;
+    private readonly HttpClient _http;
+    private string? _sid;
+
+    public SynologyMonitor(ServiceConfig c, string password) { _c = c; _password = password; _http = MonitorFactory.Http(c); }
+
+    private async Task<JsonElement> Call(string api, int version, string method, CancellationToken ct, string cgi = "entry.cgi", string extra = "")
+    {
+        var url = $"{MonitorFactory.BaseUrl(_c)}/webapi/{cgi}?api={api}&version={version}&method={method}{extra}";
+        if (_sid is not null) url += "&_sid=" + Uri.EscapeDataString(_sid);
+        using var doc = JsonDocument.Parse(await _http.GetStringAsync(url, ct));
+        var root = doc.RootElement.Clone();
+        if (!root.TryGetProperty("success", out var ok) || !ok.GetBoolean())
+        {
+            var code = root.TryGetProperty("error", out var e) && e.TryGetProperty("code", out var cd) ? cd.GetInt32() : -1;
+            throw new SynologyException(code);
+        }
+        return root.TryGetProperty("data", out var d) ? d : default;
+    }
+
+    private sealed class SynologyException : Exception
+    {
+        public SynologyException(int code) : base(code switch
+        {
+            400 => "Wrong user name or password",
+            401 => "Account disabled",
+            402 => "Permission denied (use an administrator account)",
+            403 or 404 or 406 => "Account uses 2-step verification; use an account without it",
+            105 => "Permission denied (use an administrator account)",
+            106 or 107 or 119 => "Session expired",
+            _ => $"DSM error {code}",
+        }) => Code = code;
+        public int Code { get; }
+    }
+
+    private async Task Login(CancellationToken ct)
+    {
+        _sid = null;
+        var d = await Call("SYNO.API.Auth", 3, "login", ct, "auth.cgi",
+            $"&account={Uri.EscapeDataString(_c.Username)}&passwd={Uri.EscapeDataString(_password)}&session=ProxmoxDesk&format=sid");
+        _sid = d.GetProperty("sid").GetString();
+    }
+
+    public async Task<ServiceSnapshot> PollAsync(CancellationToken ct)
+    {
+        try
+        {
+            if (_sid is null) await Login(ct);
+            try { return await Collect(ct); }
+            catch (SynologyException e) when (e.Code is 106 or 107 or 119)
+            {
+                await Login(ct);
+                return await Collect(ct);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _sid = ex is SynologyException ? null : _sid;
+            return ServiceSnapshot.Down(MonitorFactory.Describe(ex));
+        }
+    }
+
+    private async Task<ServiceSnapshot> Collect(CancellationToken ct)
+    {
+        var s = new ServiceSnapshot();
+        var util = await Call("SYNO.Core.System.Utilization", 1, "get", ct);
+        JsonElement info = default, storage = default;
+        try { info = await Call("SYNO.Core.System", 1, "info", ct); } catch (SynologyException) { }
+        try { storage = await Call("SYNO.Storage.CGI.Storage", 1, "load_info", ct); } catch (SynologyException) { }
+
+        double cpu = 0;
+        if (util.TryGetProperty("cpu", out var c))
+            cpu = Num(c, "user_load") + Num(c, "system_load") + Num(c, "other_load");
+        double memPct = 0, memTotal = 0, memAvail = 0;
+        if (util.TryGetProperty("memory", out var m))
+        {
+            memPct = Num(m, "real_usage");
+            memTotal = Num(m, "total_real") * 1024;
+            memAvail = Num(m, "avail_real") * 1024;
+        }
+        double rx = 0, tx = 0;
+        if (util.TryGetProperty("network", out var net) && net.ValueKind == JsonValueKind.Array)
+            foreach (var n in net.EnumerateArray())
+                if (Str(n, "device") == "total") { rx = Num(n, "rx"); tx = Num(n, "tx"); }
+
+        s.Value = $"CPU {cpu:0}% · RAM {memPct:0}%";
+        s.Percent = cpu;
+        s.Metric = cpu / 100; s.MetricMax = 1;
+
+        var model = info.ValueKind == JsonValueKind.Object ? Str(info, "model") : "";
+        var dsm = info.ValueKind == JsonValueKind.Object ? Str(info, "firmware_ver") : "";
+        s.Subtitle = string.Join(" · ", new[] { model, dsm }.Where(x => x.Length > 0));
+        if (info.ValueKind == JsonValueKind.Object)
+        {
+            var temp = Num(info, "sys_temp");
+            if (temp > 0) s.Rows.Add(new TileRow("System temperature", $"{temp:0} °C"));
+            var up = Str(info, "up_time");
+            if (up.Length > 0) s.Rows.Add(new TileRow("Uptime", FormatSynoUptime(up)));
+        }
+        if (memTotal > 0) s.Rows.Add(new TileRow("Memory", $"{Format.Bytes(memTotal - memAvail)} / {Format.Bytes(memTotal)}", memPct));
+        s.Rows.Add(new TileRow("Network", $"↓ {Format.Rate(rx)}   ↑ {Format.Rate(tx)}"));
+
+        var warn = new List<string>();
+        if (storage.ValueKind == JsonValueKind.Object)
+        {
+            if (storage.TryGetProperty("volumes", out var vols) && vols.ValueKind == JsonValueKind.Array)
+                foreach (var v in vols.EnumerateArray())
+                {
+                    var name = Str(v, "display_name");
+                    if (name.Length == 0) name = Str(v, "vol_path").TrimStart('/');
+                    var status = Str(v, "status");
+                    double total = 0, used = 0;
+                    if (v.TryGetProperty("size", out var sz)) { total = Num(sz, "total"); used = Num(sz, "used"); }
+                    var pct = total > 0 ? 100 * used / total : 0;
+                    s.Rows.Add(new TileRow($"{name} ({status})", $"{Format.Bytes(used)} / {Format.Bytes(total)}", pct, Controls.Icons.Storage));
+                    if (status != "normal") warn.Add($"{name} {status}");
+                    if (pct >= 90) warn.Add($"{name} {pct:0}% full");
+                }
+            if (storage.TryGetProperty("disks", out var disks) && disks.ValueKind == JsonValueKind.Array)
+                foreach (var d in disks.EnumerateArray())
+                {
+                    var name = Str(d, "name");
+                    var temp = Num(d, "temp");
+                    var status = Str(d, "status");
+                    var smart = Str(d, "smart_status");
+                    s.Rows.Add(new TileRow($"{name}  {Str(d, "model").Trim()}", $"{temp:0} °C · {status}{(smart.Length > 0 && smart != "normal" ? " · SMART " + smart : "")}"));
+                    if (status is not ("normal" or "") || smart is not ("normal" or "")) warn.Add($"{name} {status} {smart}".Trim());
+                    if (temp >= 55) warn.Add($"{name} {temp:0} °C");
+                }
+        }
+        if (warn.Count > 0)
+        {
+            s.Status = ServiceStatus.Warning;
+            s.Subtitle = "⚠ " + string.Join(", ", warn);
+        }
+        return s;
+    }
+
+    private static string FormatSynoUptime(string up)
+    {
+        // DSM returns "hours:minutes:seconds", e.g. "2235:16:33"
+        var parts = up.Split(':');
+        if (parts.Length == 3 && long.TryParse(parts[0], out var h) && long.TryParse(parts[1], out var mi) && long.TryParse(parts[2], out var se))
+            return Format.Duration(h * 3600 + mi * 60 + se);
+        return up;
+    }
+
+    internal static double Num(JsonElement e, string prop)
+    {
+        if (!e.TryGetProperty(prop, out var v)) return 0;
+        return v.ValueKind switch
+        {
+            JsonValueKind.Number => v.GetDouble(),
+            JsonValueKind.String => double.TryParse(v.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : 0,
+            _ => 0,
+        };
+    }
+
+    internal static string Str(JsonElement e, string prop) =>
+        e.TryGetProperty(prop, out var v) && v.ValueKind != JsonValueKind.Null ? v.ToString() : "";
+
+    public void Dispose() => _http.Dispose();
+}
+
+// ===================================================================== Jellyfin
+
+/// <summary>Jellyfin: server info, active streams and library counts (needs an API key from Dashboard › API Keys).</summary>
+public sealed class JellyfinMonitor : IServiceMonitor
+{
+    private readonly ServiceConfig _c;
+    private readonly HttpClient _http;
+
+    public JellyfinMonitor(ServiceConfig c, string apiKey)
+    {
+        _c = c;
+        _http = MonitorFactory.Http(c);
+        _http.DefaultRequestHeaders.TryAddWithoutValidation("X-Emby-Token", apiKey);
+        _http.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", $"MediaBrowser Client=\"ProxmoxDesk\", Device=\"PC\", DeviceId=\"proxmoxdesk\", Version=\"1\", Token=\"{apiKey}\"");
+    }
+
+    private async Task<JsonElement> Get(string path, CancellationToken ct)
+    {
+        using var resp = await _http.GetAsync(MonitorFactory.BaseUrl(_c) + path, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized) throw new UnauthorizedAccessException("API key rejected");
+        resp.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        return doc.RootElement.Clone();
+    }
+
+    public async Task<ServiceSnapshot> PollAsync(CancellationToken ct)
+    {
+        try
+        {
+            var info = await Get("/System/Info", ct);
+            var sessions = await Get("/Sessions?activeWithinSeconds=600", ct);
+            JsonElement counts = default;
+            try { counts = await Get("/Items/Counts", ct); } catch (HttpRequestException) { }
+
+            var s = new ServiceSnapshot();
+            var streams = sessions.ValueKind == JsonValueKind.Array
+                ? sessions.EnumerateArray().Where(x => x.TryGetProperty("NowPlayingItem", out var n) && n.ValueKind == JsonValueKind.Object).ToList()
+                : new List<JsonElement>();
+            var users = sessions.ValueKind == JsonValueKind.Array ? sessions.GetArrayLength() : 0;
+            var transcoding = 0;
+            foreach (var st in streams)
+            {
+                var item = st.GetProperty("NowPlayingItem");
+                var title = SynologyMonitor.Str(item, "Name");
+                var series = SynologyMonitor.Str(item, "SeriesName");
+                if (series.Length > 0) title = $"{series} – {title}";
+                var paused = st.TryGetProperty("PlayState", out var ps) && ps.TryGetProperty("IsPaused", out var p) && p.GetBoolean();
+                var method = ps.ValueKind == JsonValueKind.Object ? SynologyMonitor.Str(ps, "PlayMethod") : "";
+                if (method == "Transcode") transcoding++;
+                var who = $"{SynologyMonitor.Str(st, "UserName")} · {SynologyMonitor.Str(st, "DeviceName")}";
+                s.Rows.Add(new TileRow(who, $"{(paused ? "❚❚ " : "▶ ")}{title}{(method.Length > 0 ? $" ({method})" : "")}"));
+            }
+
+            s.Value = streams.Count == 0 ? "Idle" : $"{streams.Count} streaming";
+            s.Subtitle = $"{SynologyMonitor.Str(info, "ServerName")} · Jellyfin {SynologyMonitor.Str(info, "Version")}" +
+                         (transcoding > 0 ? $" · {transcoding} transcoding" : "");
+            s.Metric = streams.Count; s.MetricMax = 0;
+            s.Rows.Add(new TileRow("Active sessions", users.ToString()));
+            if (counts.ValueKind == JsonValueKind.Object)
+            {
+                var parts = new List<string>();
+                void C(string key, string label) { var n = SynologyMonitor.Num(counts, key); if (n > 0) parts.Add($"{label} {n:#,0}"); }
+                C("MovieCount", "Movies"); C("SeriesCount", "Series"); C("EpisodeCount", "Episodes");
+                C("AlbumCount", "Albums"); C("SongCount", "Songs"); C("BookCount", "Books");
+                if (parts.Count > 0) s.Rows.Add(new TileRow("Library", string.Join(" · ", parts)));
+            }
+            if (SynologyMonitor.Str(info, "HasPendingRestart") == "True" || SynologyMonitor.Str(info, "HasUpdateAvailable") == "True")
+            {
+                s.Status = ServiceStatus.Warning;
+                s.Subtitle += " · restart/update pending";
+            }
+            return s;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            return ServiceSnapshot.Down(MonitorFactory.Describe(ex));
+        }
+    }
+
+    public void Dispose() => _http.Dispose();
+}
+
+// ===================================================================== windows_exporter / node_exporter
+
+/// <summary>
+/// Host health from a Prometheus exporter: windows_exporter (Windows Server, port 9182) or node_exporter (Linux, port 9100).
+/// Shows CPU, RAM, disks, network and uptime.
+/// </summary>
+public sealed class ExporterMonitor : IServiceMonitor
+{
+    private readonly ServiceConfig _c;
+    private readonly HttpClient _http;
+    private (double idle, double total, double rx, double tx, DateTime at)? _last;
+    private static readonly Regex Line = new(@"^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{([^}]*)\})?\s+(\S+)", RegexOptions.Compiled);
+    private static readonly Regex Label = new(@"(\w+)=""((?:[^""\\]|\\.)*)""", RegexOptions.Compiled);
+
+    public ExporterMonitor(ServiceConfig c) { _c = c; _http = MonitorFactory.Http(c); }
+
+    private sealed record Sample(string Name, Dictionary<string, string> Labels, double Value);
+
+    private static List<Sample> Parse(string text)
+    {
+        var list = new List<Sample>();
+        foreach (var raw in text.Split('\n'))
+        {
+            if (raw.Length == 0 || raw[0] == '#') continue;
+            var m = Line.Match(raw);
+            if (!m.Success) continue;
+            if (!double.TryParse(m.Groups[4].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) continue;
+            var labels = new Dictionary<string, string>();
+            if (m.Groups[3].Success)
+                foreach (Match l in Label.Matches(m.Groups[3].Value)) labels[l.Groups[1].Value] = l.Groups[2].Value;
+            list.Add(new Sample(m.Groups[1].Value, labels, v));
+        }
+        return list;
+    }
+
+    public async Task<ServiceSnapshot> PollAsync(CancellationToken ct)
+    {
+        try
+        {
+            var url = MonitorFactory.BaseUrl(_c);
+            if (!url.EndsWith("/metrics")) url += "/metrics";
+            var samples = Parse(await _http.GetStringAsync(url, ct));
+            var isWindows = samples.Any(x => x.Name.StartsWith("windows_"));
+            return isWindows ? Windows(samples) : Linux(samples);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            return ServiceSnapshot.Down(MonitorFactory.Describe(ex));
+        }
+    }
+
+    private static double Sum(List<Sample> s, string name, Func<Sample, bool>? where = null) =>
+        s.Where(x => x.Name == name && (where?.Invoke(x) ?? true)).Sum(x => x.Value);
+
+    private static double First(List<Sample> s, params string[] names)
+    {
+        foreach (var n in names)
+            if (s.FirstOrDefault(x => x.Name == n) is { } hit) return hit.Value;
+        return 0;
+    }
+
+    private ServiceSnapshot Build(double idle, double total, double memTotal, double memFree, double boot, double rx, double tx,
+        IEnumerable<(string name, double size, double free)> disks, string os, string host)
+    {
+        var s = new ServiceSnapshot();
+        var now = DateTime.UtcNow;
+        double cpu = 0, rxRate = 0, txRate = 0;
+        if (_last is { } l && total > l.total)
+        {
+            cpu = Math.Clamp(1 - (idle - l.idle) / (total - l.total), 0, 1) * 100;
+            var dt = (now - l.at).TotalSeconds;
+            if (dt > 0) { rxRate = Math.Max(0, (rx - l.rx) / dt); txRate = Math.Max(0, (tx - l.tx) / dt); }
+        }
+        _last = (idle, total, rx, tx, now);
+
+        var memPct = memTotal > 0 ? 100 * (memTotal - memFree) / memTotal : 0;
+        s.Value = $"CPU {cpu:0}% · RAM {memPct:0}%";
+        s.Percent = cpu;
+        s.Metric = cpu / 100; s.MetricMax = 1;
+        s.Subtitle = string.Join(" · ", new[] { host, os }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        if (boot > 0) s.Rows.Add(new TileRow("Uptime", Format.Duration((long)(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - boot))));
+        s.Rows.Add(new TileRow("Memory", $"{Format.Bytes(memTotal - memFree)} / {Format.Bytes(memTotal)}", memPct));
+        s.Rows.Add(new TileRow("Network", $"↓ {Format.Rate(rxRate)}   ↑ {Format.Rate(txRate)}"));
+        var warn = new List<string>();
+        foreach (var (name, size, free) in disks.OrderBy(d => d.name))
+        {
+            var pct = size > 0 ? 100 * (size - free) / size : 0;
+            s.Rows.Add(new TileRow($"Disk {name}", $"{Format.Bytes(size - free)} / {Format.Bytes(size)}", pct, Controls.Icons.Storage));
+            if (pct >= 90) warn.Add($"{name} {pct:0}% full");
+        }
+        if (memPct >= 95) warn.Add($"RAM {memPct:0}%");
+        if (warn.Count > 0) { s.Status = ServiceStatus.Warning; s.Subtitle = "⚠ " + string.Join(", ", warn); }
+        return s;
+    }
+
+    private ServiceSnapshot Windows(List<Sample> s)
+    {
+        var idle = Sum(s, "windows_cpu_time_total", x => x.Labels.GetValueOrDefault("mode") == "idle");
+        var total = Sum(s, "windows_cpu_time_total");
+        var memTotal = First(s, "windows_memory_physical_total_bytes", "windows_cs_physical_memory_bytes");
+        var memFree = First(s, "windows_memory_physical_free_bytes", "windows_os_physical_memory_free_bytes");
+        var boot = First(s, "windows_system_boot_time_timestamp_seconds", "windows_system_system_up_time");
+        var rx = Sum(s, "windows_net_bytes_received_total");
+        var tx = Sum(s, "windows_net_bytes_sent_total");
+        var sizes = s.Where(x => x.Name == "windows_logical_disk_size_bytes" && x.Labels.GetValueOrDefault("volume", "").EndsWith(":"))
+            .ToDictionary(x => x.Labels["volume"], x => x.Value);
+        var disks = s.Where(x => x.Name == "windows_logical_disk_free_bytes" && sizes.ContainsKey(x.Labels.GetValueOrDefault("volume", "")))
+            .Select(x => (x.Labels["volume"], sizes[x.Labels["volume"]], x.Value));
+        var osInfo = s.FirstOrDefault(x => x.Name == "windows_os_info");
+        var os = osInfo?.Labels.GetValueOrDefault("product") ?? "Windows";
+        var host = s.FirstOrDefault(x => x.Name == "windows_os_hostname")?.Labels.GetValueOrDefault("hostname")
+                   ?? s.FirstOrDefault(x => x.Name == "windows_cs_hostname")?.Labels.GetValueOrDefault("hostname") ?? "";
+        return Build(idle, total, memTotal, memFree, boot, rx, tx, disks, os, host);
+    }
+
+    private ServiceSnapshot Linux(List<Sample> s)
+    {
+        var idle = Sum(s, "node_cpu_seconds_total", x => x.Labels.GetValueOrDefault("mode") is "idle" or "iowait");
+        var total = Sum(s, "node_cpu_seconds_total");
+        var memTotal = First(s, "node_memory_MemTotal_bytes");
+        var memFree = First(s, "node_memory_MemAvailable_bytes");
+        var boot = First(s, "node_boot_time_seconds");
+        bool RealNic(Sample x) => x.Labels.GetValueOrDefault("device") is { } d && d != "lo" && !d.StartsWith("veth") && !d.StartsWith("docker") && !d.StartsWith("br-");
+        var rx = Sum(s, "node_network_receive_bytes_total", RealNic);
+        var tx = Sum(s, "node_network_transmit_bytes_total", RealNic);
+        bool RealFs(Sample x) => x.Labels.GetValueOrDefault("fstype") is not ("tmpfs" or "overlay" or "squashfs" or "devtmpfs" or "ramfs" or null);
+        var sizes = s.Where(x => x.Name == "node_filesystem_size_bytes" && RealFs(x))
+            .GroupBy(x => x.Labels.GetValueOrDefault("mountpoint", "")).ToDictionary(g => g.Key, g => g.First().Value);
+        var disks = s.Where(x => x.Name == "node_filesystem_avail_bytes" && RealFs(x))
+            .GroupBy(x => x.Labels.GetValueOrDefault("mountpoint", "")).Where(g => sizes.ContainsKey(g.Key))
+            .Select(g => (g.Key, sizes[g.Key], g.First().Value));
+        var uname = s.FirstOrDefault(x => x.Name == "node_uname_info");
+        return Build(idle, total, memTotal, memFree, boot, rx, tx, disks,
+            uname is null ? "Linux" : $"Linux {uname.Labels.GetValueOrDefault("release")}", uname?.Labels.GetValueOrDefault("nodename") ?? "");
+    }
+
+    public void Dispose() => _http.Dispose();
+}
+
+// ===================================================================== HTTP / ping / TCP
+
+public sealed class HttpMonitor : IServiceMonitor
+{
+    private readonly ServiceConfig _c;
+    private readonly HttpClient _http;
+    private DateTime? _certExpiry;
+
+    public HttpMonitor(ServiceConfig c) { _c = c; _http = MonitorFactory.Http(c, exp => _certExpiry = exp); }
+
+    public async Task<ServiceSnapshot> PollAsync(CancellationToken ct)
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            using var resp = await _http.GetAsync(MonitorFactory.BaseUrl(_c), ct);
+            var body = _c.Keyword.Length > 0 ? await resp.Content.ReadAsStringAsync(ct) : "";
+            sw.Stop();
+            var code = (int)resp.StatusCode;
+            var s = new ServiceSnapshot
+            {
+                Value = $"{code} {resp.ReasonPhrase} · {sw.ElapsedMilliseconds} ms",
+                Subtitle = MonitorFactory.BaseUrl(_c),
+                Metric = sw.ElapsedMilliseconds,
+                Status = code < 400 ? ServiceStatus.Up : code < 500 ? ServiceStatus.Warning : ServiceStatus.Down,
+            };
+            if (_c.Keyword.Length > 0)
+            {
+                var found = body.Contains(_c.Keyword, StringComparison.OrdinalIgnoreCase);
+                s.Rows.Add(new TileRow($"Contains \"{_c.Keyword}\"", found ? "yes" : "NO"));
+                if (!found) s.Status = ServiceStatus.Down;
+            }
+            if (_certExpiry is { } exp && MonitorFactory.BaseUrl(_c).StartsWith("https"))
+            {
+                var days = (exp - DateTime.Now).TotalDays;
+                s.Rows.Add(new TileRow("Certificate expires", $"{exp:yyyy-MM-dd} ({days:0} days)"));
+                if (days < 14 && s.Status == ServiceStatus.Up) s.Status = ServiceStatus.Warning;
+            }
+            return s;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            return ServiceSnapshot.Down(MonitorFactory.Describe(ex));
+        }
+    }
+
+    public void Dispose() => _http.Dispose();
+}
+
+public sealed class PingMonitor : IServiceMonitor
+{
+    private readonly ServiceConfig _c;
+    public PingMonitor(ServiceConfig c) => _c = c;
+
+    public async Task<ServiceSnapshot> PollAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var ping = new Ping();
+            var r = await ping.SendPingAsync(_c.Host.Trim(), 2000);
+            if (r.Status != IPStatus.Success) return ServiceSnapshot.Down(r.Status.ToString());
+            var s = new ServiceSnapshot { Value = $"{r.RoundtripTime} ms", Subtitle = $"{_c.Host} ({r.Address})", Metric = r.RoundtripTime };
+            return s;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            return ServiceSnapshot.Down(ex.InnerException?.Message ?? ex.Message);
+        }
+    }
+
+    public void Dispose() { }
+}
+
+public sealed class TcpMonitor : IServiceMonitor
+{
+    private readonly ServiceConfig _c;
+    public TcpMonitor(ServiceConfig c) => _c = c;
+
+    public async Task<ServiceSnapshot> PollAsync(CancellationToken ct)
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            using var tcp = new TcpClient();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(3000);
+            await tcp.ConnectAsync(_c.Host.Trim(), _c.Port, timeout.Token);
+            return new ServiceSnapshot { Value = $"Open · {sw.ElapsedMilliseconds} ms", Subtitle = $"{_c.Host}:{_c.Port}", Metric = sw.ElapsedMilliseconds };
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return ServiceSnapshot.Down($"{_c.Host}:{_c.Port} timed out");
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            return ServiceSnapshot.Down($"{_c.Host}:{_c.Port} {ex.Message}");
+        }
+    }
+
+    public void Dispose() { }
+}

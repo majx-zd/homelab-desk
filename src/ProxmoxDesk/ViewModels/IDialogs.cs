@@ -10,4 +10,6 @@ public interface IDialogs
     Task ShowTextAsync(string title, string text);
     Task<string?> GetClipboardTextAsync();
     Task SetClipboardTextAsync(string text);
+    /// <summary>Add (existing = null) or edit a homelab service. Returns the new config, or null if cancelled.</summary>
+    Task<Services.Homelab.ServiceConfig?> EditServiceAsync(Services.Homelab.ServiceConfig? existing);
 }

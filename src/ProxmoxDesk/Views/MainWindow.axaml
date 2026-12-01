@@ -57,7 +57,11 @@
     <Border DockPanel.Dock="Top" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource PanelBorderBrush}" BorderThickness="0,0,0,1" Padding="16,10">
       <Grid ColumnDefinitions="Auto,*,Auto">
         <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
-          <TextBlock Text="PROXMOX // DESK" FontWeight="Bold" FontSize="16" LetterSpacing="2" Foreground="{StaticResource AccentBrush}" />
+          <TextBlock Text="PROXMOX // DESK" FontWeight="Bold" FontSize="16" LetterSpacing="2" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+          <StackPanel Orientation="Horizontal" Spacing="4" Margin="10,0,0,0">
+            <ToggleButton Classes="view" Content="Proxmox" IsChecked="{Binding ShowProxmox}" />
+            <ToggleButton Classes="view" Content="Homelab" IsChecked="{Binding ShowHomelab}" />
+          </StackPanel>
           <TextBlock Text="{Binding PveVersion}" Classes="muted" VerticalAlignment="Center" />
         </StackPanel>
         <TextBlock Grid.Column="1" Text="{Binding ConnectionText}" HorizontalAlignment="Center" VerticalAlignment="Center" Classes="muted" />
@@ -101,6 +105,85 @@
           </ListBox.Styles>
         </ListBox>
       </DockPanel>
+    </Border>
+
+    <!-- ======================= homelab ======================= -->
+    <Border Grid.RowSpan="3" ZIndex="5" Background="{StaticResource WindowBgBrush}" IsVisible="{Binding ShowHomelab}">
+    <DockPanel Margin="18,14,18,8" DataContext="{Binding Homelab}" x:DataType="vm:HomelabViewModel">
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,14">
+        <StackPanel Orientation="Horizontal" Spacing="12">
+          <TextBlock Classes="h1" Text="Homelab" />
+          <TextBlock Text="{Binding SummaryText}" Classes="muted" VerticalAlignment="Center" />
+        </StackPanel>
+        <Button Grid.Column="2" Classes="accent" Content="+ Add service" Command="{Binding AddServiceCommand}" />
+      </Grid>
+      <Border Classes="panel" Padding="30" IsVisible="{Binding IsEmpty}" HorizontalAlignment="Left" MaxWidth="640">
+        <StackPanel Spacing="10">
+          <TextBlock Classes="label" Text="MONITOR EVERYTHING IN ONE PLACE" />
+          <TextBlock TextWrapping="Wrap" Text="Add your Synology NAS, Jellyfin, Windows or Linux servers (like an ST50 over Tailscale), websites, or any host to ping or port to check. Each one gets a live tile here." />
+          <Button Classes="accent" Content="+ Add your first service" Command="{Binding AddServiceCommand}" />
+        </StackPanel>
+      </Border>
+      <ScrollViewer IsVisible="{Binding !IsEmpty}">
+        <ItemsControl ItemsSource="{Binding Services}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <WrapPanel />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ServiceTileViewModel">
+              <Border Classes="card" Width="{Binding TileWidth}" Padding="16,12" Margin="0,0,12,12" VerticalAlignment="Top">
+                <StackPanel Spacing="6">
+                  <Grid ColumnDefinitions="Auto,*,Auto">
+                    <Border Width="28" Height="28" CornerRadius="7" Background="{Binding AccentDim}">
+                      <PathIcon Data="{Binding Icon}" Width="16" Height="16" Foreground="{Binding AccentBrush}" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Margin="10,0,6,0" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Title}" Classes="label" Foreground="{Binding AccentBrush}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding TypeText}" Classes="muted" FontSize="11" />
+                    </StackPanel>
+                    <Border Grid.Column="2" CornerRadius="4" Padding="7,2" Background="{Binding StatusBrush}" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="Bold" Foreground="#0E1013" />
+                    </Border>
+                  </Grid>
+                  <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left" Height="30" Margin="0,4,0,0">
+                    <TextBlock Text="{Binding Value}" FontSize="22" FontWeight="SemiBold" />
+                  </Viewbox>
+                  <TextBlock Text="{Binding Subtitle}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+                  <ProgressBar Value="{Binding PercentValue}" IsVisible="{Binding HasPercent}" Foreground="{Binding AccentBrush}" Margin="0,2,0,0" />
+                  <c:SparkChart Height="50" Margin="0,4,0,0" IsVisible="{Binding HasHistory}" Values="{Binding History}" Maximum="{Binding HistoryMax}" Stroke="{Binding AccentBrush}" />
+                  <ItemsControl ItemsSource="{Binding Rows}" Margin="0,6,0,0">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:TileRow">
+                        <Grid ColumnDefinitions="Auto,Auto,*" RowDefinitions="Auto,Auto" Margin="0,3">
+                          <PathIcon Data="{Binding Icon}" Width="12" Height="12" IsVisible="{Binding HasIcon}" Margin="0,0,8,0" Foreground="#8A93A0" />
+                          <TextBlock Grid.Column="1" Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="13" MaxWidth="210" />
+                          <TextBlock Grid.Column="2" Text="{Binding Value}" Classes="muted" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" />
+                          <ProgressBar Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Value="{Binding PercentValue}" IsVisible="{Binding HasPercent}"
+                                       Foreground="{Binding BarBrush}" Height="4" MinHeight="4" Margin="0,3,0,0" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" Margin="0,6,0,0">
+                    <TextBlock Text="{Binding UpdatedText}" Classes="muted" FontSize="11" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Content="◀" Padding="6,2" FontSize="10" Margin="0,0,2,0" ToolTip.Tip="Move left"
+                            Command="{Binding $parent[ItemsControl].((vm:HomelabViewModel)DataContext).MoveLeftCommand}" CommandParameter="{Binding}" />
+                    <Button Grid.Column="2" Content="▶" Padding="6,2" FontSize="10" Margin="0,0,6,0" ToolTip.Tip="Move right"
+                            Command="{Binding $parent[ItemsControl].((vm:HomelabViewModel)DataContext).MoveRightCommand}" CommandParameter="{Binding}" />
+                    <Button Grid.Column="3" Content="Edit" Padding="8,2" FontSize="11" Margin="0,0,4,0"
+                            Command="{Binding $parent[ItemsControl].((vm:HomelabViewModel)DataContext).EditServiceCommand}" CommandParameter="{Binding}" />
+                    <Button Grid.Column="4" Content="Remove" Classes="danger" Padding="8,2" FontSize="11"
+                            Command="{Binding $parent[ItemsControl].((vm:HomelabViewModel)DataContext).RemoveServiceCommand}" CommandParameter="{Binding}" />
+                  </Grid>
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </DockPanel>
     </Border>
 
     <!-- ======================= main area ======================= -->
@@ -234,12 +317,12 @@
                           <ItemsControl ItemsSource="{Binding Rows}" Margin="0,6,0,0">
                             <ItemsControl.ItemTemplate>
                               <DataTemplate x:DataType="vm:TileRow">
-                                <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" Margin="0,3">
+                                <Grid ColumnDefinitions="Auto,Auto,*" RowDefinitions="Auto,Auto" Margin="0,3">
                                   <Border Width="18" Height="18" CornerRadius="4" Background="{Binding IconBrush}" IsVisible="{Binding HasIcon}" Margin="0,0,8,0" VerticalAlignment="Center">
                                     <PathIcon Data="{Binding Icon}" Width="11" Height="11" Foreground="White" />
                                   </Border>
-                                  <TextBlock Grid.Column="1" Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="13" MinWidth="70" />
-                                  <TextBlock Grid.Column="2" Text="{Binding Value}" Classes="muted" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="400" />
+                                  <TextBlock Grid.Column="1" Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="13" MaxWidth="210" />
+                                  <TextBlock Grid.Column="2" Text="{Binding Value}" Classes="muted" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" />
                                   <ProgressBar Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Value="{Binding PercentValue}" IsVisible="{Binding HasPercent}"
                                                Foreground="{Binding BarBrush}" Height="4" MinHeight="4" Margin="0,3,0,0" />
                                 </Grid>

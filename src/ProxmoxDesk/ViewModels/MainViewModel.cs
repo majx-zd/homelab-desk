@@ -26,6 +26,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         _dialogs = dialogs;
         _settings = settings;
         var refreshSeconds = settings.RefreshSeconds;
+        Homelab = new HomelabViewModel(settings, dialogs);
         LoadTileConfig();
         Root = new ResourceViewModel("datacenter", ResourceKind.Datacenter);
         Root.SetAggregate("Datacenter", 0, 0, 0, 0, 0, 0, "online");
@@ -62,6 +63,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     private ResourceViewModel? _consoleTarget;
 
     public bool HasSelection => SelectedItem is not null;
+
+    public HomelabViewModel Homelab { get; }
+
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowProxmox))] private bool _showHomelab;
+    public bool ShowProxmox { get => !ShowHomelab; set => ShowHomelab = !value; }
     public bool IsConsoleConnected => ConsoleClient is not null;
 
     // ------------------------------------------------------------ lifecycle
@@ -69,6 +75,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     public async Task StartAsync()
     {
         try { PveVersion = "Proxmox VE " + await _client.GetVersionAsync(); } catch { }
+        Homelab.Start();
         await RefreshAsync();
         _timer.Start();
     }
@@ -548,6 +555,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         _timer.Stop();
         _detailsCts?.Cancel();
+        Homelab.Dispose();
         await CloseConsole();
         _client.Dispose();
     }

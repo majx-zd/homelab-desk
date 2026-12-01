@@ -34,6 +34,8 @@ public sealed class AppSettings
     public int RefreshSeconds { get; set; } = 3;
     /// <summary>Overview tile layout, in display order. Null = defaults.</summary>
     public List<TileConfig>? OverviewTiles { get; set; }
+    /// <summary>Other homelab services shown on the Homelab tab.</summary>
+    public List<Homelab.ServiceConfig> Services { get; set; } = new();
 }
 
 public sealed class TileConfig
