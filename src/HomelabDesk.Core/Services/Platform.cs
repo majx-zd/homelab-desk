@@ -25,6 +25,9 @@ public static class Platform
     /// <summary>Phone: hides (true) or shows the status and navigation bars, for the full-screen console.</summary>
     public static Action<bool>? SetImmersive { get; set; }
 
+    /// <summary>Where settings are kept (Android: the app's private files folder). Null = %APPDATA% / ~/.config.</summary>
+    public static string? DataDirectory { get; set; }
+
     /// <summary>"this phone" or "this PC", for messages.</summary>
     public static string ThisDevice => IsMobile ? "this phone" : "this PC";
 

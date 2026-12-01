@@ -56,9 +56,11 @@ public sealed class TileConfig
 /// Settings from the old ProxmoxDesk folder are copied over on first start.</summary>
 public static class ProfileStore
 {
-    private static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "HomelabDesk");
-    private static readonly string OldFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ProxmoxDesk", "settings.json");
-    private static readonly string FilePath = Path.Combine(Dir, "settings.json");
+    // SpecialFolderOption.Create: on Linux/Android the folder may not exist yet, and without it GetFolderPath returns "".
+    private static string AppData => Platform.DataDirectory ?? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create);
+    private static string Dir => Path.Combine(AppData, "HomelabDesk");
+    private static string OldFilePath => Path.Combine(AppData, "ProxmoxDesk", "settings.json");
+    private static string FilePath => Path.Combine(Dir, "settings.json");
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
 
     public static AppSettings Load()

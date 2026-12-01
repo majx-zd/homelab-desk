@@ -20,6 +20,7 @@ internal static class AndroidPlatform
     public static void Install(MainActivity activity)
     {
         Platform.IsMobile = true;
+        Platform.DataDirectory = activity.FilesDir?.AbsolutePath;
         Platform.LaunchRdp = LaunchRdp;
         Platform.LaunchSsh = LaunchSsh;
         Platform.ProtectBytes = Encrypt;
