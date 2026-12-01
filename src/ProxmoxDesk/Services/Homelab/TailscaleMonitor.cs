@@ -327,7 +327,7 @@ public sealed class TailscaleMonitor : IServiceMonitor
         }.Where(x => x.Length > 0));
         if (d.HasLocal && d.BackendState != "Running")
         {
-            s.Status = ServiceStatus.Warning;
+            s.Problem(ServiceStatus.Warning, $"The Tailscale client on this PC is {(d.BackendState.Length > 0 ? d.BackendState : "not running")} (not connected)");
             s.Value = "Tailscale is " + (d.BackendState.Length > 0 ? d.BackendState : "not running");
         }
 
@@ -342,7 +342,14 @@ public sealed class TailscaleMonitor : IServiceMonitor
         s.Rows.Add(new TileRow("Exit node", exit?.Name ?? "none", group: "Connections"));
         if (d.Users.Count > 0) s.Rows.Add(new TileRow("Users", d.Users.Count.ToString(), group: "Users"));
         var expiring = d.Devices.Count(x => x.KeyExpires is { } e && e - DateTime.Now < TimeSpan.FromDays(14));
-        if (expiring > 0) { s.Rows.Add(new TileRow("Keys expiring < 14 days", expiring.ToString(), group: "Health")); if (s.Status == ServiceStatus.Up) s.Status = ServiceStatus.Warning; }
+        if (expiring > 0)
+        {
+            s.Rows.Add(new TileRow("Keys expiring < 14 days", expiring.ToString(), group: "Health"));
+            foreach (var x in d.Devices.Where(x => x.KeyExpires is { } e && e - DateTime.Now < TimeSpan.FromDays(14)))
+                s.Problem(ServiceStatus.Warning, $"{x.Name}: node key expires {x.KeyExpires:yyyy-MM-dd} (re-authenticate it, or disable key expiry in the admin console)");
+        }
+        foreach (var x in d.Devices.Where(x => !x.Authorized)) s.Problem(ServiceStatus.Warning, $"{x.Name} is waiting for approval in the admin console");
+        if (problems.Count > 0 && (d.HasLocal ^ d.HasApi)) s.Issues.Add(new ServiceIssue(ServiceStatus.Unknown, problems[0]));
         var updates = d.Devices.Count(x => x.UpdateAvailable);
         if (updates > 0) s.Rows.Add(new TileRow("Updates available", updates.ToString(), group: "Health"));
         foreach (var x in peers.Where(x => x.Online).OrderBy(x => x.Name).Take(8))

@@ -97,11 +97,13 @@ public sealed partial class ServiceTileViewModel : ObservableObject, IDisposable
             while (!cts.IsCancellationRequested)
             {
                 ServiceSnapshot snap;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
                 try { snap = await monitor.PollAsync(cts.Token); }
                 catch (OperationCanceledException) { break; }
                 catch (Exception ex) { snap = ServiceSnapshot.Down(ex.Message); }
                 if (cts.IsCancellationRequested) break;
-                Dispatcher.UIThread.Post(() => Apply(snap));
+                var took = sw.Elapsed.TotalMilliseconds;
+                Dispatcher.UIThread.Post(() => { Apply(snap); Track(snap, took); });
                 try { await Task.Delay(TimeSpan.FromSeconds(Math.Max(3, Config.IntervalSeconds)), cts.Token); }
                 catch (OperationCanceledException) { break; }
             }
@@ -191,6 +193,75 @@ public sealed partial class ServiceTileViewModel : ObservableObject, IDisposable
         ShowRows();
     }
 
+    // ------------------------------------------------------------ status details (tooltip + status window)
+
+    public ObservableCollection<IssueRow> Issues { get; } = new();
+    public ObservableCollection<StatusEvent> Events { get; } = new();
+    [ObservableProperty] private string _statusTip = "Waiting for the first check…";
+    [ObservableProperty] private string _statsText = "";
+    [ObservableProperty] private string _sinceText = "";
+    public bool HasIssues => Issues.Count > 0;
+    public bool NoIssues => Issues.Count == 0;
+
+    private int _checks, _ups, _warns, _downs;
+    private double _lastMs, _totalMs, _maxMs;
+    private DateTime? _lastCheck, _lastDownAt;
+    private string _lastIssueKey = "\0";
+    private string _lastError = "";
+
+    private void Track(ServiceSnapshot s, double ms)
+    {
+        _checks++;
+        switch (s.Status) { case ServiceStatus.Up: _ups++; break; case ServiceStatus.Warning: _warns++; break; case ServiceStatus.Down: _downs++; break; }
+        _lastMs = ms; _totalMs += ms; _maxMs = Math.Max(_maxMs, ms);
+        _lastCheck = DateTime.Now;
+
+        var issues = s.Issues.Count > 0 || s.Status is ServiceStatus.Up or ServiceStatus.Unknown
+            ? s.Issues.OrderByDescending(i => i.Severity).ToList()
+            : new List<ServiceIssue> { new(s.Status, s.Subtitle.Length > 0 ? s.Subtitle : s.Value) };
+        if (s.Status == ServiceStatus.Down) { _lastDownAt = DateTime.Now; _lastError = issues.FirstOrDefault()?.Text ?? ""; }
+
+        Issues.Clear();
+        foreach (var i in issues) Issues.Add(new IssueRow(i));
+        OnPropertyChanged(nameof(HasIssues));
+        OnPropertyChanged(nameof(NoIssues));
+
+        // History: a line whenever the status or the set of problems changes.
+        var key = s.Status + "|" + string.Join("|", issues.Select(i => i.Severity + i.Text));
+        if (key != _lastIssueKey)
+        {
+            var text = issues.Count == 0 ? "All checks OK"
+                     : string.Join("; ", issues.Where(i => i.Severity != ServiceStatus.Unknown).Select(i => i.Text).DefaultIfEmpty(issues[0].Text));
+            if (_lastIssueKey == "\0" || Events.Count == 0 || Events[0].Status != s.Status || Events[0].Text != text)
+                Events.Insert(0, new StatusEvent(DateTime.Now, s.Status, text));
+            while (Events.Count > 300) Events.RemoveAt(Events.Count - 1);
+            _lastIssueKey = key;
+        }
+
+        var dur = DateTime.Now - _lastChange;
+        SinceText = $"{StatusText} since {_lastChange:HH:mm:ss} ({FormatSpan(dur)})";
+        var lines = new List<string> { SinceText };
+        if (issues.Count == 0) lines.Add("✓ All checks OK");
+        foreach (var i in issues.Take(6)) lines.Add((i.Severity switch { ServiceStatus.Down => "✖ ", ServiceStatus.Warning => "⚠ ", _ => "ℹ " }) + i.Text);
+        if (issues.Count > 6) lines.Add($"… and {issues.Count - 6} more");
+        lines.Add("");
+        lines.Add($"Last check {_lastCheck:HH:mm:ss} · took {_lastMs:0} ms · every {Config.IntervalSeconds} s");
+        lines.Add("Click for the status window");
+        StatusTip = string.Join("\n", lines);
+
+        StatsText = string.Join("\n", new[]
+        {
+            $"Checks: {_checks}  (up {_ups} · warning {_warns} · down {_downs})",
+            $"Availability: {(_checks > 0 ? 100.0 * (_checks - _downs) / _checks : 0):0.##}% since the app started",
+            $"Check time: last {_lastMs:0} ms · average {(_checks > 0 ? _totalMs / _checks : 0):0} ms · slowest {_maxMs:0} ms",
+            $"Checked every {Config.IntervalSeconds} s · last check {_lastCheck:HH:mm:ss}",
+            _lastDownAt is { } d ? $"Last down: {d:yyyy-MM-dd HH:mm:ss} · {_lastError}" : "Hasn't been down since the app started",
+        });
+    }
+
+    private static string FormatSpan(TimeSpan t) =>
+        t.TotalMinutes < 1 ? $"{t.TotalSeconds:0} s" : t.TotalHours < 1 ? $"{t.TotalMinutes:0} min" : t.TotalDays < 1 ? $"{(int)t.TotalHours} h {t.Minutes} min" : $"{(int)t.TotalDays} d {t.Hours} h";
+
     public void Stop()
     {
         _cts?.Cancel();
@@ -200,6 +271,26 @@ public sealed partial class ServiceTileViewModel : ObservableObject, IDisposable
     }
 
     public void Dispose() => Stop();
+}
+
+public sealed class IssueRow
+{
+    public IssueRow(ServiceIssue i) => Issue = i;
+    public ServiceIssue Issue { get; }
+    public string Text => Issue.Text;
+    public string Mark => Issue.Severity switch { ServiceStatus.Down => "✖", ServiceStatus.Warning => "⚠", _ => "ℹ" };
+    public IBrush Brush => Issue.Severity switch { ServiceStatus.Down => Brushes.IndianRed, ServiceStatus.Warning => Brushes.Gold, _ => Brushes.Gray };
+}
+
+public sealed class StatusEvent
+{
+    public StatusEvent(DateTime time, ServiceStatus status, string text) { Time = time; Status = status; Text = text; }
+    public DateTime Time { get; }
+    public ServiceStatus Status { get; }
+    public string Text { get; }
+    public string TimeText => Time.ToString("yyyy-MM-dd HH:mm:ss");
+    public string StatusText => Status switch { ServiceStatus.Up => "UP", ServiceStatus.Warning => "WARNING", ServiceStatus.Down => "DOWN", _ => "…" };
+    public IBrush Brush => Status switch { ServiceStatus.Up => Brushes.LimeGreen, ServiceStatus.Warning => Brushes.Gold, ServiceStatus.Down => Brushes.IndianRed, _ => Brushes.Gray };
 }
 
 /// <summary>A section header or a row on the Homelab detail page.</summary>
@@ -320,6 +411,9 @@ public sealed partial class HomelabViewModel : ObservableObject, IDisposable
         var err = await Task.Run(() => RdpLauncher.Launch(cfg, ProfileStore.Unprotect(cfg.ProtectedSecret)));
         if (err is not null) await _dialogs.ShowTextAsync("Remote Desktop", err);
     }
+
+    [RelayCommand]
+    private void ShowStatus(ServiceTileViewModel tile) => _dialogs.ShowStatusWindow(tile);
 
     [RelayCommand]
     private async Task CustomizeTile(ServiceTileViewModel tile)

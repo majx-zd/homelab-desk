@@ -51,6 +51,17 @@
       <Setter Property="Background" Value="#22FF8A1E" />
       <Setter Property="Foreground" Value="#FF8A1E" />
     </Style>
+    <Style Selector="Button.badge">
+      <Setter Property="Padding" Value="7,2" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.badge:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{Binding $parent[Button].Background}" />
+      <Setter Property="Opacity" Value="0.85" />
+    </Style>
     <Style Selector="TextBlock.h1">
       <Setter Property="FontSize" Value="20" />
       <Setter Property="FontWeight" Value="SemiBold" />

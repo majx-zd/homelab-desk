@@ -21,10 +21,24 @@ public sealed class ServiceSnapshot
     /// <summary>Graph scale: 1 for fractions, 0 = auto.</summary>
     public double MetricMax { get; set; }
     public List<TileRow> Rows { get; } = new();
+    /// <summary>Every problem found in this check, worst first when shown.</summary>
+    public List<ServiceIssue> Issues { get; } = new();
+
+    /// <summary>Records a problem and raises the status to at least <paramref name="severity"/>.</summary>
+    public void Problem(ServiceStatus severity, string text)
+    {
+        Issues.Add(new ServiceIssue(severity, text));
+        if (severity > Status) Status = severity;
+    }
     /// <summary>Type-specific data for the detail page (e.g. <see cref="TailscaleData"/>).</summary>
     public object? Extra { get; set; }
 
-    public static ServiceSnapshot Down(string error) => new() { Status = ServiceStatus.Down, Value = "Offline", Subtitle = error };
+    public static ServiceSnapshot Down(string error)
+    {
+        var s = new ServiceSnapshot { Status = ServiceStatus.Down, Value = "Offline", Subtitle = error };
+        s.Issues.Add(new ServiceIssue(ServiceStatus.Down, error));
+        return s;
+    }
 }
 
 public interface IServiceMonitor : IDisposable
@@ -273,7 +287,7 @@ public sealed class SynologyMonitor : IServiceMonitor
         }
         if (warn.Count > 0)
         {
-            s.Status = ServiceStatus.Warning;
+            foreach (var w in warn) s.Problem(ServiceStatus.Warning, w);
             s.Subtitle = "⚠ " + string.Join(", ", warn);
         }
         return s;
@@ -373,7 +387,7 @@ public sealed class JellyfinMonitor : IServiceMonitor
             }
             if (SynologyMonitor.Str(info, "HasPendingRestart") == "True" || SynologyMonitor.Str(info, "HasUpdateAvailable") == "True")
             {
-                s.Status = ServiceStatus.Warning;
+                s.Problem(ServiceStatus.Warning, "Jellyfin has an update or a restart pending (Dashboard)");
                 s.Subtitle += " · restart/update pending";
             }
             return s;
@@ -510,7 +524,7 @@ public sealed class ExporterMonitor : IServiceMonitor
             if (pct >= 90) warn.Add($"{name} {pct:0}% full");
         }
         if (memPct >= 95) warn.Add($"RAM {memPct:0}%");
-        if (warn.Count > 0) { s.Status = ServiceStatus.Warning; s.Subtitle = "⚠ " + string.Join(", ", warn); }
+        if (warn.Count > 0) { foreach (var w in warn) s.Problem(ServiceStatus.Warning, w); s.Subtitle = "⚠ " + string.Join(", ", warn); }
         return s;
     }
 
@@ -582,19 +596,21 @@ public sealed class HttpMonitor : IServiceMonitor
                 Value = $"{code} {resp.ReasonPhrase} · {sw.ElapsedMilliseconds} ms",
                 Subtitle = MonitorFactory.BaseUrl(_c),
                 Metric = sw.ElapsedMilliseconds,
-                Status = code < 400 ? ServiceStatus.Up : code < 500 ? ServiceStatus.Warning : ServiceStatus.Down,
             };
+            if (code >= 400) s.Problem(code < 500 ? ServiceStatus.Warning : ServiceStatus.Down, $"The page answered {code} {resp.ReasonPhrase}");
+            if (sw.ElapsedMilliseconds > 3000) s.Problem(ServiceStatus.Warning, $"Slow response: {sw.ElapsedMilliseconds} ms");
             if (_c.Keyword.Length > 0)
             {
                 var found = body.Contains(_c.Keyword, StringComparison.OrdinalIgnoreCase);
                 s.Rows.Add(new TileRow($"Contains \"{_c.Keyword}\"", found ? "yes" : "NO", group: "Keyword"));
-                if (!found) s.Status = ServiceStatus.Down;
+                if (!found) s.Problem(ServiceStatus.Down, $"The page doesn't contain \"{_c.Keyword}\"");
             }
             if (_certExpiry is { } exp && MonitorFactory.BaseUrl(_c).StartsWith("https"))
             {
                 var days = (exp - DateTime.Now).TotalDays;
                 s.Rows.Add(new TileRow("Certificate expires", $"{exp:yyyy-MM-dd} ({days:0} days)"));
-                if (days < 14 && s.Status == ServiceStatus.Up) s.Status = ServiceStatus.Warning;
+                if (days < 0) s.Problem(ServiceStatus.Down, $"TLS certificate expired on {exp:yyyy-MM-dd}");
+                else if (days < 14) s.Problem(ServiceStatus.Warning, $"TLS certificate expires in {days:0} days ({exp:yyyy-MM-dd})");
             }
             return s;
         }
@@ -659,3 +675,6 @@ public sealed class TcpMonitor : IServiceMonitor
 
     public void Dispose() { }
 }
+
+/// <summary>One problem found by a check (shown in the status tooltip and the status window).</summary>
+public sealed record ServiceIssue(ServiceStatus Severity, string Text);

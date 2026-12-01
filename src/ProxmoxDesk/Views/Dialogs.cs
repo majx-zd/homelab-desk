@@ -100,6 +100,8 @@ public sealed class Dialogs : IDialogs
 
     public Task<bool> CustomizeTileAsync(ServiceTileViewModel tile) => TileCustomizeDialog.ShowAsync(_owner, tile);
 
+    public void ShowStatusWindow(ServiceTileViewModel tile) => StatusWindow.ShowFor(_owner, tile);
+
     public async Task<string?> GetClipboardTextAsync()
         => _owner.Clipboard is { } cb ? await cb.TryGetTextAsync() : null;
 

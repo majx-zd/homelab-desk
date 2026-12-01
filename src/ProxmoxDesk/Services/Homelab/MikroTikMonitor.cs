@@ -378,7 +378,7 @@ public sealed class MikroTikMonitor : IServiceMonitor
             var ipText = wanIp is null ? "" : " · " + S(wanIp, "address").Split('/')[0];
             s.Rows.Add(new TileRow($"Internet ({wan}{ipText})", wanIf is not null && !B(wanIf, "running") ? "DOWN" : $"↓ {Bits(w.rx)}   ↑ {Bits(w.tx)}", group: "Internet"));
             s.Rows.Add(new TileRow("Internet packets", $"↓ {w.rxp:0} pps   ↑ {w.txp:0} pps", group: "Internet"));
-            if (wanIf is not null && !B(wanIf, "running")) s.Status = ServiceStatus.Warning;
+            if (wanIf is not null && !B(wanIf, "running")) s.Problem(ServiceStatus.Warning, $"Internet port {wan} has no link");
         }
         else s.Value = $"CPU {cpu:0}%";
 
@@ -478,7 +478,11 @@ public sealed class MikroTikMonitor : IServiceMonitor
             s.Rows.Add(new TileRow($"VLAN {id}{(vname.Length > 0 ? " " + vname : "")}", string.Join(" · ", members) + traffic, group: "VLANs"));
         }
 
-        if (cpu >= 90) s.Status = ServiceStatus.Warning;
+        if (cpu >= 90) s.Problem(ServiceStatus.Warning, $"Router CPU at {cpu:0}%");
+        if (memTotal > 0 && memFree / memTotal < 0.05) s.Problem(ServiceStatus.Warning, "Router memory almost full");
+        if (double.TryParse(tempVal, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var tc) && tc >= 70)
+            s.Problem(ServiceStatus.Warning, $"Router temperature {tc:0} °C");
+        if (wan.Length == 0) s.Problem(ServiceStatus.Warning, "No default route: couldn't find the internet port (set it under Edit › WAN interface)");
         return s;
     }
 

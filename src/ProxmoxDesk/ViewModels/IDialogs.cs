@@ -14,4 +14,6 @@ public interface IDialogs
     Task<Services.Homelab.ServiceConfig?> EditServiceAsync(Services.Homelab.ServiceConfig? existing);
     /// <summary>Lets the user pick size, sections and order for a homelab tile (applied live). True if kept.</summary>
     Task<bool> CustomizeTileAsync(ServiceTileViewModel tile);
+    /// <summary>Opens (or focuses) the live status window for a homelab service.</summary>
+    void ShowStatusWindow(ServiceTileViewModel tile);
 }

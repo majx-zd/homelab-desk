@@ -158,6 +158,12 @@ public partial class MainWindow : Window
         menu.Open(anchor);
     }
 
+    public void OpenHomelabDetail(ServiceTileViewModel tile)
+    {
+        _vm?.Homelab.OpenDetailCommand.Execute(tile);
+        Activate();
+    }
+
     /// <summary>Tailscale device name clicked: Ping / copy menu.</summary>
     private void OnTailscaleDeviceClick(object? sender, RoutedEventArgs e)
     {

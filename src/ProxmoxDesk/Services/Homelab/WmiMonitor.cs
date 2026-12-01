@@ -161,7 +161,7 @@ public sealed class WmiMonitor : IServiceMonitor
             if (pct >= 90) warn.Add($"{id} {pct:0}% full");
         }
         if (memPct >= 95) warn.Add($"RAM {memPct:0}%");
-        if (warn.Count > 0) { snap.Status = ServiceStatus.Warning; snap.Subtitle = "⚠ " + string.Join(", ", warn); }
+        if (warn.Count > 0) { foreach (var w in warn) snap.Problem(ServiceStatus.Warning, w); snap.Subtitle = "⚠ " + string.Join(", ", warn); }
         return snap;
     }
 
