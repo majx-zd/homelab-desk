@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Android app (sideloadable APK). Same views and view models as the Windows app (HomelabDesk.Core), phone layout (Views/PhoneView). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>ProxmoxDesk.Android</RootNamespace>
+    <AssemblyName>HomelabDesk.Android</AssemblyName>
+    <ApplicationId>io.homelabdesk.app</ApplicationId>
+    <ApplicationTitle>Homelab Desk</ApplicationTitle>
+    <!-- keep in step with <Version> in ../HomelabDesk/HomelabDesk.csproj; ApplicationVersion must grow with every release -->
+    <ApplicationDisplayVersion>1.8.0</ApplicationDisplayVersion>
+    <ApplicationVersion>10800</ApplicationVersion>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
+    <!-- managed HttpClient/TLS like on the desktop, so certificate pinning behaves the same -->
+    <UseNativeHttpHandler>false</UseNativeHttpHandler>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
+  </PropertyGroup>
+
+  <!-- Release signing: set ANDROID_KEYSTORE (path), ANDROID_KEYSTORE_PASS and ANDROID_KEY_ALIAS, else the debug key is used. -->
+  <PropertyGroup Condition="'$(ANDROID_KEYSTORE)' != ''">
+    <AndroidKeyStore>true</AndroidKeyStore>
+    <AndroidSigningKeyStore>$(ANDROID_KEYSTORE)</AndroidSigningKeyStore>
+    <AndroidSigningStorePass>env:ANDROID_KEYSTORE_PASS</AndroidSigningStorePass>
+    <AndroidSigningKeyAlias>$(ANDROID_KEY_ALIAS)</AndroidSigningKeyAlias>
+    <AndroidSigningKeyPass>env:ANDROID_KEYSTORE_PASS</AndroidSigningKeyPass>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Android" Version="11.3.23" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\HomelabDesk.Core\HomelabDesk.Core.csproj" />
+    <TrimmerRootAssembly Include="HomelabDesk.Core" RootMode="All" />
+  </ItemGroup>
+</Project>
