@@ -97,7 +97,7 @@ internal static class ServiceDialog
             url.Watermark = UrlHint(t);
             var usesUrl = t is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.Tailscale or ServiceType.ServerExporter or ServiceType.Http;
             urlRow.IsVisible = usesUrl;
-            selfSigned.IsVisible = usesUrl;
+            selfSigned.IsVisible = usesUrl && t != ServiceType.Tailscale;
             hostRow.IsVisible = !usesUrl;
             portRow.IsVisible = t is ServiceType.Tcp or ServiceType.WindowsWmi;
             userRow.IsVisible = t is ServiceType.Synology or ServiceType.MikroTik or ServiceType.WindowsWmi or ServiceType.ServerExporter;
@@ -133,7 +133,10 @@ internal static class ServiceDialog
         {
             Id = existing?.Id ?? Guid.NewGuid().ToString("N"),
             Type = Types[Math.Max(0, type.SelectedIndex)],
-            Name = string.IsNullOrWhiteSpace(name.Text) ? (url.Text ?? host.Text ?? "Service").Trim() : name.Text.Trim(),
+            Name = !string.IsNullOrWhiteSpace(name.Text) ? name.Text.Trim()
+                 : !string.IsNullOrWhiteSpace(url.Text) ? url.Text.Trim()
+                 : !string.IsNullOrWhiteSpace(host.Text) ? host.Text.Trim()
+                 : ServiceConfig.TypeName(Types[Math.Max(0, type.SelectedIndex)]),
             Url = url.Text?.Trim() ?? "",
             Host = host.Text?.Trim() ?? "",
             Port = (int)(port.Value ?? 0),
@@ -151,7 +154,7 @@ internal static class ServiceDialog
 
         string? Validate(ServiceConfig s)
         {
-            var usesUrl = s.Type is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.ServerExporter or ServiceType.Http;
+            var usesUrl = s.Type is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.Tailscale or ServiceType.ServerExporter or ServiceType.Http;
             if (usesUrl && s.Type != ServiceType.Tailscale && string.IsNullOrWhiteSpace(s.Url)) return "Enter the address.";
             if (!usesUrl && string.IsNullOrWhiteSpace(s.Host)) return "Enter the host.";
             if (s.Type is ServiceType.Synology or ServiceType.WindowsWmi && string.IsNullOrWhiteSpace(s.Username)) return "Enter the user name.";
