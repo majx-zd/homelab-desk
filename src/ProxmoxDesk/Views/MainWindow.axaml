@@ -125,7 +125,7 @@
         </StackPanel>
       </Border>
       <ScrollViewer IsVisible="{Binding !IsEmpty}">
-        <ItemsControl ItemsSource="{Binding Services}">
+        <ItemsControl Name="HomelabTiles" ItemsSource="{Binding Services}">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>
               <WrapPanel />
@@ -133,7 +133,8 @@
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:ServiceTileViewModel">
-              <Border Classes="card" Width="{Binding TileWidth}" Padding="16,12" Margin="0,0,12,12" VerticalAlignment="Top">
+              <Border Classes="card homelabTile" Classes.dragging="{Binding IsDragging}" Width="{Binding TileWidth}" Padding="16,12" Margin="0,0,12,12" VerticalAlignment="Top"
+                      Cursor="SizeAll">
                 <StackPanel Spacing="6">
                   <Grid ColumnDefinitions="Auto,*,Auto">
                     <Border Width="28" Height="28" CornerRadius="7" Background="{Binding AccentDim}">
@@ -147,12 +148,12 @@
                       <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="Bold" Foreground="#0E1013" />
                     </Border>
                   </Grid>
-                  <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left" Height="30" Margin="0,4,0,0">
+                  <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left" Height="30" Margin="0,4,0,0" IsVisible="{Binding ShowValue}">
                     <TextBlock Text="{Binding Value}" FontSize="22" FontWeight="SemiBold" />
                   </Viewbox>
-                  <TextBlock Text="{Binding Subtitle}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
-                  <ProgressBar Value="{Binding PercentValue}" IsVisible="{Binding HasPercent}" Foreground="{Binding AccentBrush}" Margin="0,2,0,0" />
-                  <c:SparkChart Height="50" Margin="0,4,0,0" IsVisible="{Binding HasHistory}" Values="{Binding History}" Maximum="{Binding HistoryMax}" Stroke="{Binding AccentBrush}" />
+                  <TextBlock Text="{Binding Subtitle}" Classes="muted" FontSize="12" TextWrapping="Wrap" IsVisible="{Binding ShowSubtitle}" />
+                  <ProgressBar Value="{Binding PercentValue}" IsVisible="{Binding ShowBar}" Foreground="{Binding AccentBrush}" Margin="0,2,0,0" />
+                  <c:SparkChart Height="{Binding GraphHeight}" Margin="0,4,0,0" IsVisible="{Binding ShowGraph}" Values="{Binding History}" Maximum="{Binding HistoryMax}" Stroke="{Binding AccentBrush}" />
                   <ItemsControl ItemsSource="{Binding Rows}" Margin="0,6,0,0">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="vm:TileRow">
@@ -174,15 +175,13 @@
                       <TextBlock Text="Remote Desktop" FontWeight="SemiBold" />
                     </StackPanel>
                   </Button>
-                  <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" Margin="0,6,0,0">
-                    <TextBlock Text="{Binding UpdatedText}" Classes="muted" FontSize="11" VerticalAlignment="Center" />
-                    <Button Grid.Column="1" Content="◀" Padding="6,2" FontSize="10" Margin="0,0,2,0" ToolTip.Tip="Move left"
-                            Command="{Binding $parent[ItemsControl].((vm:HomelabViewModel)DataContext).MoveLeftCommand}" CommandParameter="{Binding}" />
-                    <Button Grid.Column="2" Content="▶" Padding="6,2" FontSize="10" Margin="0,0,6,0" ToolTip.Tip="Move right"
-                            Command="{Binding $parent[ItemsControl].((vm:HomelabViewModel)DataContext).MoveRightCommand}" CommandParameter="{Binding}" />
-                    <Button Grid.Column="3" Content="Edit" Padding="8,2" FontSize="11" Margin="0,0,4,0"
+                  <Grid ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,6,0,0" IsVisible="{Binding ShowFooter}">
+                    <TextBlock Text="{Binding UpdatedText}" Classes="muted" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <Button Grid.Column="1" Content="⚙ Customize" Padding="8,2" FontSize="11" Margin="6,0,4,0" ToolTip.Tip="Choose size, what the tile shows and in what order"
+                            Command="{Binding $parent[ItemsControl].((vm:HomelabViewModel)DataContext).CustomizeTileCommand}" CommandParameter="{Binding}" />
+                    <Button Grid.Column="2" Content="Edit" Padding="8,2" FontSize="11" Margin="0,0,4,0"
                             Command="{Binding $parent[ItemsControl].((vm:HomelabViewModel)DataContext).EditServiceCommand}" CommandParameter="{Binding}" />
-                    <Button Grid.Column="4" Content="Remove" Classes="danger" Padding="8,2" FontSize="11"
+                    <Button Grid.Column="3" Content="Remove" Classes="danger" Padding="8,2" FontSize="11"
                             Command="{Binding $parent[ItemsControl].((vm:HomelabViewModel)DataContext).RemoveServiceCommand}" CommandParameter="{Binding}" />
                   </Grid>
                 </StackPanel>

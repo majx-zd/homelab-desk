@@ -25,6 +25,26 @@ public sealed class ServiceConfig
     public string Keyword { get; set; } = "";
     public int IntervalSeconds { get; set; } = 10;
     public bool Wide { get; set; }
+
+    // ---- tile layout (Customize tile)
+    /// <summary>"small", "normal", "wide", "xwide"; empty = from <see cref="Wide"/>.</summary>
+    public string Size { get; set; } = "";
+    public bool ShowValue { get; set; } = true;
+    public bool ShowSubtitle { get; set; } = true;
+    public bool ShowBar { get; set; } = true;
+    public bool ShowGraph { get; set; } = true;
+    public bool LargeGraph { get; set; }
+    public bool ShowFooter { get; set; } = true;
+    /// <summary>Sections in display order with visibility. Sections not listed are shown after these.</summary>
+    public List<RowPref> RowLayout { get; set; } = new();
+
+    public string EffectiveSize => Size.Length > 0 ? Size : Wide ? "wide" : "normal";
+
+    public void CopyLayoutFrom(ServiceConfig o)
+    {
+        Size = o.Size; ShowValue = o.ShowValue; ShowSubtitle = o.ShowSubtitle; ShowBar = o.ShowBar; ShowGraph = o.ShowGraph;
+        LargeGraph = o.LargeGraph; ShowFooter = o.ShowFooter; RowLayout = o.RowLayout.Select(r => new RowPref { Group = r.Group, Visible = r.Visible }).ToList();
+    }
     /// <summary>Show a Remote Desktop button on Windows server tiles.</summary>
     public bool EnableRdp { get; set; } = true;
     public int RdpPort { get; set; } = 3389;
@@ -39,4 +59,11 @@ public sealed class ServiceConfig
         ServiceType.Ping => "Ping",
         _ => "TCP port",
     };
+}
+
+/// <summary>One section of a homelab tile (e.g. "Drives") and whether it's shown.</summary>
+public sealed class RowPref
+{
+    public string Group { get; set; } = "";
+    public bool Visible { get; set; } = true;
 }

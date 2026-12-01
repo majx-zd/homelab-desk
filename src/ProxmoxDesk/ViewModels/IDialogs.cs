@@ -12,4 +12,6 @@ public interface IDialogs
     Task SetClipboardTextAsync(string text);
     /// <summary>Add (existing = null) or edit a homelab service. Returns the new config, or null if cancelled.</summary>
     Task<Services.Homelab.ServiceConfig?> EditServiceAsync(Services.Homelab.ServiceConfig? existing);
+    /// <summary>Lets the user pick size, sections and order for a homelab tile (applied live). True if kept.</summary>
+    Task<bool> CustomizeTileAsync(ServiceTileViewModel tile);
 }

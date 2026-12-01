@@ -251,7 +251,7 @@ public sealed class SynologyMonitor : IServiceMonitor
                     double total = 0, used = 0;
                     if (v.TryGetProperty("size", out var sz)) { total = Num(sz, "total"); used = Num(sz, "used"); }
                     var pct = total > 0 ? 100 * used / total : 0;
-                    s.Rows.Add(new TileRow($"{name} ({status})", $"{Format.Bytes(used)} / {Format.Bytes(total)}", pct, Controls.Icons.Storage));
+                    s.Rows.Add(new TileRow($"{name} ({status})", $"{Format.Bytes(used)} / {Format.Bytes(total)}", pct, Controls.Icons.Storage, group: "Volumes"));
                     if (status != "normal") warn.Add($"{name} {status}");
                     if (pct >= 90) warn.Add($"{name} {pct:0}% full");
                 }
@@ -262,7 +262,7 @@ public sealed class SynologyMonitor : IServiceMonitor
                     var temp = Num(d, "temp");
                     var status = Str(d, "status");
                     var smart = Str(d, "smart_status");
-                    s.Rows.Add(new TileRow($"{name}  {Str(d, "model").Trim()}", $"{temp:0} °C · {status}{(smart.Length > 0 && smart != "normal" ? " · SMART " + smart : "")}"));
+                    s.Rows.Add(new TileRow($"{name}  {Str(d, "model").Trim()}", $"{temp:0} °C · {status}{(smart.Length > 0 && smart != "normal" ? " · SMART " + smart : "")}", group: "Drives"));
                     if (status is not ("normal" or "") || smart is not ("normal" or "")) warn.Add($"{name} {status} {smart}".Trim());
                     if (temp >= 55) warn.Add($"{name} {temp:0} °C");
                 }
@@ -351,7 +351,7 @@ public sealed class JellyfinMonitor : IServiceMonitor
                 var method = ps.ValueKind == JsonValueKind.Object ? SynologyMonitor.Str(ps, "PlayMethod") : "";
                 if (method == "Transcode") transcoding++;
                 var who = $"{SynologyMonitor.Str(st, "UserName")} · {SynologyMonitor.Str(st, "DeviceName")}";
-                s.Rows.Add(new TileRow(who, $"{(paused ? "❚❚ " : "▶ ")}{title}{(method.Length > 0 ? $" ({method})" : "")}"));
+                s.Rows.Add(new TileRow(who, $"{(paused ? "❚❚ " : "▶ ")}{title}{(method.Length > 0 ? $" ({method})" : "")}", group: "Streams"));
             }
 
             s.Value = streams.Count == 0 ? "Idle" : $"{streams.Count} streaming";
@@ -500,7 +500,7 @@ public sealed class ExporterMonitor : IServiceMonitor
         foreach (var (name, size, free) in disks.OrderBy(d => d.name))
         {
             var pct = size > 0 ? 100 * (size - free) / size : 0;
-            s.Rows.Add(new TileRow($"Disk {name}", $"{Format.Bytes(size - free)} / {Format.Bytes(size)}", pct, Controls.Icons.Storage));
+            s.Rows.Add(new TileRow($"Disk {name}", $"{Format.Bytes(size - free)} / {Format.Bytes(size)}", pct, Controls.Icons.Storage, group: "Disks"));
             if (pct >= 90) warn.Add($"{name} {pct:0}% full");
         }
         if (memPct >= 95) warn.Add($"RAM {memPct:0}%");
@@ -581,7 +581,7 @@ public sealed class HttpMonitor : IServiceMonitor
             if (_c.Keyword.Length > 0)
             {
                 var found = body.Contains(_c.Keyword, StringComparison.OrdinalIgnoreCase);
-                s.Rows.Add(new TileRow($"Contains \"{_c.Keyword}\"", found ? "yes" : "NO"));
+                s.Rows.Add(new TileRow($"Contains \"{_c.Keyword}\"", found ? "yes" : "NO", group: "Keyword"));
                 if (!found) s.Status = ServiceStatus.Down;
             }
             if (_certExpiry is { } exp && MonitorFactory.BaseUrl(_c).StartsWith("https"))

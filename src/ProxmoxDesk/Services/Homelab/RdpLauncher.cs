@@ -27,6 +27,12 @@ public static class RdpLauncher
         var port = c.RdpPort > 0 ? c.RdpPort : 3389;
         var target = port == 3389 ? host : $"{host}:{port}";
         var user = c.Username.Trim();
+        if (!WmiMonitor.PortOpen(host, port))
+            return $"{host} doesn't answer on RDP port {port}.\n\n" +
+                   "On the server: turn on Remote Desktop (Settings › System › Remote Desktop, or sysdm.cpl › Remote), and allow it through the firewall for all networks. " +
+                   "Over Tailscale the network usually counts as 'Public', and the built-in rule may only allow the local subnet. In an admin PowerShell on the server:\n\n" +
+                   "Enable-NetFirewallRule -DisplayGroup 'Remote Desktop'\nSet-NetFirewallRule -DisplayGroup 'Remote Desktop' -RemoteAddress Any\n\n" +
+                   "Also check that Tailscale is connected on both machines.";
 
         try
         {

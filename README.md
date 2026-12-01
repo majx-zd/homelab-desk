@@ -18,7 +18,7 @@ It shows your whole cluster at a glance and has a built-in VNC console, so you d
   - **Website / HTTP**: status code, response time, optional keyword and TLS certificate expiry.
   - **Ping** and **TCP port** checks.
 
-  Each service gets a live tile with an UP / WARNING / DOWN badge, a graph, availability and a "since" time. You can edit, remove and reorder tiles, and the *Test* button in the dialog checks the settings before saving. Tailscale host names and IPs work like any other host.
+  Each service gets a live tile with an UP / WARNING / DOWN badge, a graph, availability and a "since" time. **Drag a tile to move it.** *⚙ Customize* (also on right-click) sets the tile size (small, normal, wide, extra wide), whether the headline, details, usage bar, graph (normal or tall) and footer are shown, and which sections appear (e.g. Volumes, Drives, Disks, Streams) and in what order. Changes preview live and are saved. The *Test* button in the dialog checks the settings before saving. Tailscale host names and IPs work like any other host.
 - **Vector icons** for the datacenter, nodes, VMs, containers, templates and storage, with a status dot.
 - **Datacenter and node dashboards.** These show totals, nodes online, guests running, a guest table and storage usage. Node pages also show the CPU model, kernel, PVE version, load average and swap.
 - **Power controls for VMs and LXC containers.** You can start, shut down, reboot, stop, reset (VM), pause and resume. Risky actions ask you to confirm first.

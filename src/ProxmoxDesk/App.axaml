@@ -36,6 +36,10 @@
       <Setter Property="Margin" Value="0,0,10,10" />
       <Setter Property="Width" Value="260" />
     </Style>
+    <Style Selector="Border.card.dragging">
+      <Setter Property="Opacity" Value="0.6" />
+      <Setter Property="BorderBrush" Value="#FF8A1E" />
+    </Style>
     <Style Selector="TextBlock.h1">
       <Setter Property="FontSize" Value="20" />
       <Setter Property="FontWeight" Value="SemiBold" />

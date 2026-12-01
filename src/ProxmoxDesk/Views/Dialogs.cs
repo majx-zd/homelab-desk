@@ -98,6 +98,8 @@ public sealed class Dialogs : IDialogs
     public Task<Services.Homelab.ServiceConfig?> EditServiceAsync(Services.Homelab.ServiceConfig? existing)
         => ServiceDialog.ShowAsync(_owner, existing);
 
+    public Task<bool> CustomizeTileAsync(ServiceTileViewModel tile) => TileCustomizeDialog.ShowAsync(_owner, tile);
+
     public async Task<string?> GetClipboardTextAsync()
         => _owner.Clipboard is { } cb ? await cb.TryGetTextAsync() : null;
 

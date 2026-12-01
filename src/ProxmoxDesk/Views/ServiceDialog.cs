@@ -99,7 +99,15 @@ internal static class ServiceDialog
         type.SelectionChanged += (_, _) => Refresh();
         Refresh();
 
-        ServiceConfig Build() => new()
+        ServiceConfig Build()
+        {
+            var b = BuildCore();
+            if (existing is not null) b.CopyLayoutFrom(existing);
+            if (existing is not null && existing.Wide != b.Wide) b.Size = "";   // the checkbox wins when it was changed
+            return b;
+        }
+
+        ServiceConfig BuildCore() => new()
         {
             Id = existing?.Id ?? Guid.NewGuid().ToString("N"),
             Type = Types[Math.Max(0, type.SelectedIndex)],

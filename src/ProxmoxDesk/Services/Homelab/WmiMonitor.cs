@@ -90,9 +90,26 @@ public sealed class WmiMonitor : IServiceMonitor
             tips.Add("Access denied: use the built-in Administrator (or a domain admin). Other local admins are blocked remotely by UAC unless LocalAccountTokenFilterPolicy=1 on the server.");
         if (dcom.Contains("RPC server is unavailable", StringComparison.OrdinalIgnoreCase))
             tips.Add("DCOM: on the SERVER run:  Enable-NetFirewallRule -DisplayGroup 'Windows Management Instrumentation (WMI)'");
+        // Which ports answer tells a firewall problem from a wrong address or a server that's off.
+        bool winrm = PortOpen(host, 5985), rpc = PortOpen(host, 135), rdp = PortOpen(host, 3389);
+        var ports = $"Ports from this PC: WinRM 5985 {(winrm ? "open" : "blocked")} · DCOM 135 {(rpc ? "open" : "blocked")} · RDP 3389 {(rdp ? "open" : "blocked")}";
+        if (!winrm && !rpc)
+            tips.Add(rdp
+                ? "The server answers on RDP, so it's up, but its firewall blocks WinRM. On the SERVER, in an admin PowerShell:  Enable-PSRemoting -SkipNetworkProfileCheck -Force; Set-NetFirewallRule -Name WINRM-HTTP-In-TCP-PUBLIC -RemoteAddress Any"
+                : "Nothing answers on 5985, 135 or 3389: check the address, that the server is on, and that Tailscale is connected on both machines.");
         if (tips.Count == 0)
             tips.Add("Check the host name/IP, the user (e.g. Administrator or DOMAIN\\user) and password. WinRM must be on (winrm quickconfig on the server).");
-        return $"WinRM: {Short(wsman)} | DCOM: {Short(dcom)}\n" + string.Join("\n", tips);
+        return ports + "\n" + string.Join("\n", tips) + $"\nWinRM: {Short(wsman)} | DCOM: {Short(dcom)}";
+    }
+
+    internal static bool PortOpen(string host, int port, int timeoutMs = 2500)
+    {
+        try
+        {
+            using var c = new System.Net.Sockets.TcpClient();
+            return c.ConnectAsync(host, port).Wait(timeoutMs) && c.Connected;
+        }
+        catch { return false; }
     }
 
     private static string Short(string s) => s.Length > 140 ? s[..140] + "…" : s.Replace('\n', ' ');
@@ -138,7 +155,7 @@ public sealed class WmiMonitor : IServiceMonitor
             double size = D(d, "Size"), free = D(d, "FreeSpace");
             var pct = size > 0 ? 100 * (size - free) / size : 0;
             var id = d.CimInstanceProperties["DeviceID"]?.Value?.ToString() ?? "?";
-            snap.Rows.Add(new TileRow($"Disk {id}", $"{Format.Bytes(size - free)} / {Format.Bytes(size)}", pct, Controls.Icons.Storage));
+            snap.Rows.Add(new TileRow($"Disk {id}", $"{Format.Bytes(size - free)} / {Format.Bytes(size)}", pct, Controls.Icons.Storage, group: "Disks"));
             if (pct >= 90) warn.Add($"{id} {pct:0}% full");
         }
         if (memPct >= 95) warn.Add($"RAM {memPct:0}%");

@@ -29,13 +29,24 @@ public sealed partial class ServiceTileViewModel : ObservableObject, IDisposable
     public Geometry Icon => HomelabIcons.For(Config.Type);
     public IBrush AccentBrush => HomelabIcons.Accent(Config.Type);
     public IBrush AccentDim => HomelabIcons.AccentDim(Config.Type);
-    public double TileWidth => Config.Wide ? 630 : 305;
+    public double TileWidth => Config.EffectiveSize switch { "small" => 240, "wide" => 622, "xwide" => 939, _ => 305 };
+    public bool ShowValue => Config.ShowValue;
+    public bool ShowSubtitle => Config.ShowSubtitle && Subtitle.Length > 0;
+    public bool ShowBar => Config.ShowBar && HasPercent;
+    public bool ShowGraph => Config.ShowGraph && HasHistory;
+    public double GraphHeight => Config.LargeGraph ? 110 : 50;
+    public bool ShowFooter => Config.ShowFooter;
+    [ObservableProperty] private bool _isDragging;
+
+    /// <summary>Every section this tile has shown so far, in the order the monitor reports them.</summary>
+    public List<string> KnownGroups { get; } = new();
+    private List<TileRow> _lastRows = new();
     public bool CanRdp => Config.EnableRdp && RdpLauncher.Supports(Config.Type);
 
     [ObservableProperty] private string _value = "Checking…";
-    [ObservableProperty] private string _subtitle = "";
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasPercent), nameof(PercentValue))] private double? _percent;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasHistory))] private double[]? _history;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowSubtitle))] private string _subtitle = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasPercent), nameof(PercentValue), nameof(ShowBar))] private double? _percent;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasHistory), nameof(ShowGraph))] private double[]? _history;
     [ObservableProperty] private double _historyMax;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(StatusBrush), nameof(StatusText))] private ServiceStatus _status;
     [ObservableProperty] private string _updatedText = "";
@@ -110,18 +121,39 @@ public sealed partial class ServiceTileViewModel : ObservableObject, IDisposable
         _upHistory.Add(s.Status != ServiceStatus.Down);
         if (_upHistory.Count > 360) _upHistory.RemoveAt(0);
 
-        var rows = new List<TileRow>(s.Rows)
+        _lastRows = new List<TileRow>(s.Rows)
         {
             new("Availability", $"{100.0 * _upHistory.Count(u => u) / _upHistory.Count:0.#}% of last {_upHistory.Count} checks"),
-            new($"{StatusText.ToLowerInvariant()} since", _lastChange.ToString("HH:mm:ss")),
+            new($"{StatusText.ToLowerInvariant()} since", _lastChange.ToString("HH:mm:ss"), group: "Status since"),
         };
+        foreach (var r in _lastRows)
+            if (!KnownGroups.Contains(r.Group)) KnownGroups.Add(r.Group);
+        ShowRows();
+        UpdatedText = $"⟳ {DateTime.Now:HH:mm:ss}";
+    }
+
+    /// <summary>Applies the tile's section order and visibility to the last poll's rows.</summary>
+    private void ShowRows()
+    {
+        var prefs = Config.RowLayout;
+        int Rank(string g) { var i = prefs.FindIndex(p => p.Group == g); return i >= 0 ? i : prefs.Count + KnownGroups.IndexOf(g); }
+        var rows = _lastRows
+            .Where(r => prefs.FirstOrDefault(p => p.Group == r.Group)?.Visible ?? true)
+            .OrderBy(r => Rank(r.Group))
+            .ToList();
         for (int i = 0; i < rows.Count; i++)
         {
             if (i < Rows.Count) { if (!Rows[i].SameAs(rows[i])) Rows[i] = rows[i]; }
             else Rows.Add(rows[i]);
         }
         while (Rows.Count > rows.Count) Rows.RemoveAt(Rows.Count - 1);
-        UpdatedText = $"Updated {DateTime.Now:HH:mm:ss}";
+    }
+
+    /// <summary>Re-applies the layout after Customize, without restarting the monitor.</summary>
+    public void LayoutChanged()
+    {
+        OnPropertyChanged(string.Empty);
+        ShowRows();
     }
 
     public void Stop()
@@ -216,24 +248,28 @@ public sealed partial class HomelabViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task RemoteDesktop(ServiceTileViewModel tile)
     {
-        var err = RdpLauncher.Launch(tile.Config, ProfileStore.Unprotect(tile.Config.ProtectedSecret));
+        var cfg = tile.Config;
+        var err = await Task.Run(() => RdpLauncher.Launch(cfg, ProfileStore.Unprotect(cfg.ProtectedSecret)));
         if (err is not null) await _dialogs.ShowTextAsync("Remote Desktop", err);
     }
 
     [RelayCommand]
-    private void MoveLeft(ServiceTileViewModel tile) => Move(tile, -1);
-
-    [RelayCommand]
-    private void MoveRight(ServiceTileViewModel tile) => Move(tile, +1);
-
-    private void Move(ServiceTileViewModel tile, int d)
+    private async Task CustomizeTile(ServiceTileViewModel tile)
     {
-        var i = Services.IndexOf(tile);
-        var j = i + d;
-        if (i < 0 || j < 0 || j >= Services.Count) return;
-        Services.Move(i, j);
+        if (!await _dialogs.CustomizeTileAsync(tile)) return;
+        tile.LayoutChanged();
         Save();
     }
+
+    /// <summary>Live reorder while a tile is being dragged.</summary>
+    public void MoveTo(ServiceTileViewModel tile, int index)
+    {
+        var i = Services.IndexOf(tile);
+        if (i < 0 || index < 0 || index >= Services.Count || i == index) return;
+        Services.Move(i, index);
+    }
+
+    public void DragFinished() => Save();
 
     public void Dispose()
     {

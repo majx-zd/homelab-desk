@@ -10,11 +10,13 @@ public sealed record TileDefinition(string Id, string Title, string Description,
 /// <summary>One line inside a tile, optionally with a usage bar.</summary>
 public sealed class TileRow
 {
-    public TileRow(string label, string value, double? percent = null, Geometry? icon = null, IBrush? iconBrush = null)
+    public TileRow(string label, string value, double? percent = null, Geometry? icon = null, IBrush? iconBrush = null, string? group = null)
     {
-        Label = label; Value = value; Percent = percent; Icon = icon; IconBrush = iconBrush;
+        Label = label; Value = value; Percent = percent; Icon = icon; IconBrush = iconBrush; Group = group ?? label;
     }
     public string Label { get; }
+    /// <summary>Section the row belongs to (e.g. "Drives"), used to show/hide and order rows on homelab tiles.</summary>
+    public string Group { get; }
     public string Value { get; }
     public double? Percent { get; }
     public Geometry? Icon { get; }

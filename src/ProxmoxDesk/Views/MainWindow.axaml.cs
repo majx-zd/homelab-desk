@@ -1,3 +1,5 @@
+using Avalonia;
+using Avalonia.VisualTree;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -18,6 +20,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        HookTileDragging();
         Opened += async (_, _) => await ShowLoginAsync();
         Closing += async (_, _) =>
         {
@@ -94,5 +97,84 @@ public partial class MainWindow : Window
         win.Closed += (_, _) => view.Client = null;
         win.Show(this);
         view.Focus();
+    }
+
+    // ------------------------------------------------------------ drag homelab tiles to reorder
+
+    private ServiceTileViewModel? _dragTile, _lastSwap;
+    private Point _dragStart;
+    private bool _dragging;
+
+    private void HookTileDragging()
+    {
+        var host = HomelabTiles;
+        host.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            var props = e.GetCurrentPoint(host).Properties;
+            if (props.IsRightButtonPressed && TileAt(e.Source as Visual) is { } t && e.Source is Control src)
+            {
+                ShowTileMenu(src, t);
+                e.Handled = true;
+                return;
+            }
+            if (!props.IsLeftButtonPressed) return;
+            if (TileAt(e.Source as Visual) is not { } tile) return;
+            _dragTile = tile; _lastSwap = null; _dragging = false;
+            _dragStart = e.GetPosition(host);
+        });
+        host.AddHandler(PointerMovedEvent, (_, e) =>
+        {
+            if (_dragTile is null || _vm is null) return;
+            var pos = e.GetPosition(host);
+            if (!_dragging)
+            {
+                if (Math.Abs(pos.X - _dragStart.X) + Math.Abs(pos.Y - _dragStart.Y) < 8) return;
+                _dragging = true;
+                _dragTile.IsDragging = true;
+                e.Pointer.Capture(host);
+            }
+            var target = TileAt(host.InputHitTest(pos) as Visual);
+            if (target is null || target == _dragTile) { _lastSwap = null; return; }
+            if (target == _lastSwap) return;   // avoid flip-flopping between tiles of different sizes
+            _vm.Homelab.MoveTo(_dragTile, _vm.Homelab.Services.IndexOf(target));
+            _lastSwap = target;
+        });
+        host.AddHandler(PointerReleasedEvent, (_, e) => EndDrag(e.Pointer));
+        host.AddHandler(PointerCaptureLostEvent, (_, _) => EndDrag(null));
+    }
+
+    /// <summary>Right-click menu on a tile, so Customize stays reachable even with the footer hidden.</summary>
+    private void ShowTileMenu(Control anchor, ServiceTileViewModel tile)
+    {
+        if (_vm is null) return;
+        var h = _vm.Homelab;
+        MenuItem Item(string header, System.Windows.Input.ICommand cmd) => new() { Header = header, Command = cmd, CommandParameter = tile };
+        var menu = new ContextMenu();
+        var items = new List<Control> { Item("Customize tile…", h.CustomizeTileCommand), Item("Edit settings…", h.EditServiceCommand) };
+        if (tile.CanRdp) items.Insert(0, Item("Remote Desktop", h.RemoteDesktopCommand));
+        items.Add(new Separator());
+        items.Add(Item("Remove", h.RemoveServiceCommand));
+        menu.ItemsSource = items;
+        menu.Open(anchor);
+    }
+
+    private void EndDrag(IPointer? pointer)
+    {
+        if (_dragTile is null) return;
+        var was = _dragging;
+        _dragTile.IsDragging = false;
+        _dragTile = null; _lastSwap = null; _dragging = false;
+        pointer?.Capture(null);
+        if (was) _vm?.Homelab.DragFinished();
+    }
+
+    private static ServiceTileViewModel? TileAt(Visual? v)
+    {
+        for (; v is not null; v = v.GetVisualParent())
+        {
+            if (v is Button) return null;   // buttons keep their clicks
+            if (v is Border b && b.Classes.Contains("homelabTile")) return b.DataContext as ServiceTileViewModel;
+        }
+        return null;
     }
 }
