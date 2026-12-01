@@ -46,7 +46,7 @@ public partial class MainWindow : Window
         _vm.Homelab.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(HomelabViewModel.LayoutLocked)) OnLockChanged(); };
         Avalonia.Threading.Dispatcher.UIThread.Post(OnLockChanged, Avalonia.Threading.DispatcherPriority.Loaded);
         RootPanel.IsVisible = true;
-        Title = $"Proxmox Desk – {client.Host}";
+        Title = $"Homelab Desk – {client.Host}";
         await _vm.StartAsync();
     }
 

@@ -41,7 +41,7 @@ public static class RdpLauncher
                 if (user.Length > 0 && !string.IsNullOrEmpty(password))
                     SaveCredential($"TERMSRV/{host}", user, password);
 
-                var dir = Path.Combine(Path.GetTempPath(), "ProxmoxDesk");
+                var dir = Path.Combine(Path.GetTempPath(), "HomelabDesk");
                 Directory.CreateDirectory(dir);
                 var safe = string.Concat(c.Name.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
                 var file = Path.Combine(dir, $"{safe}.rdp");
@@ -128,7 +128,7 @@ public static class RdpLauncher
                 CredentialBlob = blob,
                 CredentialBlobSize = (uint)(password.Length * 2),
                 Persist = CRED_PERSIST_LOCAL_MACHINE,
-                Comment = "Saved by Proxmox Desk for Remote Desktop",
+                Comment = "Saved by Homelab Desk for Remote Desktop",
             };
             if (!CredWrite(ref cred, 0))
                 throw new InvalidOperationException($"CredWrite failed ({Marshal.GetLastWin32Error()})");

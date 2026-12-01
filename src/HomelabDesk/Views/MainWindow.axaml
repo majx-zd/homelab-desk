@@ -5,7 +5,7 @@
         xmlns:c="using:ProxmoxDesk.Controls"
         x:Class="ProxmoxDesk.Views.MainWindow"
         x:DataType="vm:MainViewModel"
-        Title="Proxmox Desk"
+        Title="Homelab Desk"
         Width="1400" Height="880" MinWidth="980" MinHeight="600"
         WindowStartupLocation="CenterScreen">
 
@@ -57,7 +57,7 @@
     <Border DockPanel.Dock="Top" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource PanelBorderBrush}" BorderThickness="0,0,0,1" Padding="16,10">
       <Grid ColumnDefinitions="Auto,*,Auto">
         <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
-          <TextBlock Text="PROXMOX // DESK" FontWeight="Bold" FontSize="16" LetterSpacing="2" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+          <TextBlock Text="HOMELAB // DESK" FontWeight="Bold" FontSize="16" LetterSpacing="2" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
           <StackPanel Orientation="Horizontal" Spacing="4" Margin="10,0,0,0">
             <ToggleButton Classes="view" Content="Overview" IsChecked="{Binding ShowOverview}" />
             <ToggleButton Classes="view" Content="Homelab" IsChecked="{Binding ShowHomelab}" />

@@ -47,10 +47,12 @@ public sealed class TileConfig
     public bool Wide { get; set; }
 }
 
-/// <summary>Persists connection profiles to %APPDATA%/ProxmoxDesk/settings.json (or ~/.config on Linux/macOS).</summary>
+/// <summary>Persists connection profiles to %APPDATA%/HomelabDesk/settings.json (or ~/.config on Linux/macOS).
+/// Settings from the old ProxmoxDesk folder are copied over on first start.</summary>
 public static class ProfileStore
 {
-    private static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ProxmoxDesk");
+    private static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "HomelabDesk");
+    private static readonly string OldFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ProxmoxDesk", "settings.json");
     private static readonly string FilePath = Path.Combine(Dir, "settings.json");
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
 
@@ -58,6 +60,11 @@ public static class ProfileStore
     {
         try
         {
+            if (!File.Exists(FilePath) && File.Exists(OldFilePath))
+            {
+                Directory.CreateDirectory(Dir);
+                File.Copy(OldFilePath, FilePath);   // renamed from Proxmox Desk: keep servers, tiles and saved passwords
+            }
             if (File.Exists(FilePath))
                 return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Options) ?? new AppSettings();
         }

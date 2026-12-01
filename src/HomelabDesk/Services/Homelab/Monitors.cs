@@ -156,7 +156,7 @@ public sealed class SynologyMonitor : IServiceMonitor
             102 or 103 or 104 => "This DSM version doesn't offer the requested API",
             401 => "Account disabled",
             402 => "Permission denied (use an administrator account)",
-            403 => "2-step verification is on for this account. Click Edit, type the current 6-digit code in '2-step code' and Save. Proxmox Desk then remembers this device.",
+            403 => "2-step verification is on for this account. Click Edit, type the current 6-digit code in '2-step code' and Save. Homelab Desk then remembers this device.",
             404 => "The 2-step code was wrong or expired. Click Edit and enter a fresh code.",
             406 => "DSM enforces 2-step verification for this account but it isn't set up yet. Finish setup in DSM first, then enter a code here.",
             105 => "Permission denied (use an administrator account)",

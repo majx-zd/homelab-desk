@@ -17,7 +17,7 @@ internal static class ServiceDialog
         ServiceType.Synology =>
             "DSM address, e.g. nas.lan or 192.168.1.20, and an administrator account. Port: 5001 (https), or 5000 for http://. " +
             "If the account uses 2-step verification, type the current code from your authenticator app in '2-step code' and press Test or Save once: " +
-            "Proxmox Desk then remembers this device and won't ask again. Shows CPU, RAM, network, temperature, volumes and every disk.",
+            "Homelab Desk then remembers this device and won't ask again. Shows CPU, RAM, network, temperature, volumes and every disk.",
         ServiceType.Jellyfin =>
             "Jellyfin address, e.g. st50 (Tailscale names work). Port: 8096, or 8920 for https://. Create an API key in Jellyfin: Dashboard › API Keys › +. " +
             "Shows active streams, transcoding, sessions and library counts.",
@@ -32,14 +32,14 @@ internal static class ServiceDialog
             "Tailnet: leave empty for your default tailnet. Address: leave empty (only for a self-hosted control server).",
         ServiceType.ServerExporter =>
             "Host health (CPU, RAM, disks, network, uptime) from a metrics exporter.\n" +
-            "No exporter installed? Fill in the Windows user and password below and Proxmox Desk reads the same numbers over WMI instead " +
+            "No exporter installed? Fill in the Windows user and password below and Homelab Desk reads the same numbers over WMI instead " +
             "(or pick the 'Windows server (user + password)' type).\n" +
             "Windows Server: install windows_exporter (github.com/prometheus-community/windows_exporter) (port 9182).\n" +
             "Linux: install prometheus-node-exporter and set the port to 9100.",
         ServiceType.WindowsWmi =>
             "Windows Server health with just a user and password, nothing to install. Host: name or IP (Tailscale works). " +
             "User: Administrator, or DOMAIN\\user. Uses WinRM (on by default on Windows Server), then DCOM. Port: 5985 is WinRM's default. " +
-            "Proxmox Desk must run on Windows for this type.",
+            "Homelab Desk must run on Windows for this type.",
         ServiceType.Http => "Any web page or API, e.g. router.lan or https://router.lan/status. Port: 443, or 80 for http://. Up if it answers with a status below 400. Optionally require some text in the page.",
         ServiceType.Ping => "Host name or IP to ping, e.g. 192.168.1.1 or st50 (Tailscale).",
         _ => "Host and TCP port that must accept connections, e.g. st50 port 3389 (RDP) or 22 (SSH).",

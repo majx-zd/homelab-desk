@@ -7,7 +7,7 @@ namespace ProxmoxDesk.Services.Homelab;
 
 /// <summary>
 /// Windows host health over WMI with a user name and password, so nothing has to be installed on the server.
-/// Tries WinRM (WS-Man, port 5985) first, then DCOM. Only works when Proxmox Desk itself runs on Windows.
+/// Tries WinRM (WS-Man, port 5985) first, then DCOM. Only works when Homelab Desk itself runs on Windows.
 /// </summary>
 public sealed class WmiMonitor : IServiceMonitor
 {
@@ -21,7 +21,7 @@ public sealed class WmiMonitor : IServiceMonitor
     public Task<ServiceSnapshot> PollAsync(CancellationToken ct) => Task.Run(() =>
     {
         if (!OperatingSystem.IsWindows())
-            return ServiceSnapshot.Down("WMI checks only work when Proxmox Desk runs on Windows.");
+            return ServiceSnapshot.Down("WMI checks only work when Homelab Desk runs on Windows.");
         try
         {
             _session ??= Connect();

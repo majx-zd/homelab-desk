@@ -10,7 +10,7 @@
         WindowStartupLocation="CenterOwner">
   <Grid Margin="24" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
     <StackPanel Grid.Row="0" Margin="0,0,0,16">
-      <TextBlock Classes="label" Text="PROXMOX // DESK" />
+      <TextBlock Classes="label" Text="HOMELAB // DESK" />
       <TextBlock Classes="h1" Text="Connect to a Proxmox VE server" />
     </StackPanel>
 
