@@ -295,6 +295,10 @@ public static class HomelabIcons
     private static readonly Geometry Ping = StreamGeometry.Parse(
         "M12 10a2 2 0 1 1 0 4 2 2 0 0 1 0-4z M6.3 6.3l1.4 1.4a6 6 0 0 0 0 8.6l-1.4 1.4a8 8 0 0 1 0-11.4z M17.7 6.3a8 8 0 0 1 0 11.4l-1.4-1.4a6 6 0 0 0 0-8.6z " +
         "M3.5 3.5l1.4 1.4a10 10 0 0 0 0 14.2l-1.4 1.4a12 12 0 0 1 0-17z M20.5 3.5a12 12 0 0 1 0 17l-1.4-1.4a10 10 0 0 0 0-14.2z");
+    // Router: box with antennas-free front ports and status LEDs
+    private static readonly Geometry Router = StreamGeometry.Parse(
+        "F0 M3 9h18a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z M5 12v2h2v-2z M8.5 12v2h2v-2z M12 12v2h2v-2z M15.5 12v2h2v-2z M19 12.25a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5z " +
+        "M7 18h2v2H7z M15 18h2v2h-2z M11 4h2v5h-2z");
     // Plug
     private static readonly Geometry Plug = StreamGeometry.Parse(
         "M8 2h2v5H8z M14 2h2v5h-2z M6 7h12v4a6 6 0 0 1-5 5.9V22h-2v-5.1A6 6 0 0 1 6 11z");
@@ -303,6 +307,7 @@ public static class HomelabIcons
     {
         ServiceType.Synology => Nas,
         ServiceType.Jellyfin => Media,
+        ServiceType.MikroTik => Router,
         ServiceType.ServerExporter => Tower,
         ServiceType.Http => Globe,
         ServiceType.Ping => Ping,
@@ -314,6 +319,7 @@ public static class HomelabIcons
     {
         ServiceType.Synology => Color.FromRgb(0x4F, 0xA3, 0xF7),
         ServiceType.Jellyfin => Color.FromRgb(0xAA, 0x5C, 0xC3),
+        ServiceType.MikroTik => Color.FromRgb(0xE5, 0x5B, 0x5B),
         ServiceType.ServerExporter or ServiceType.WindowsWmi => Color.FromRgb(0x7E, 0x8C, 0xE0),
         ServiceType.Http => Color.FromRgb(0x81, 0xC7, 0x84),
         ServiceType.Ping => Color.FromRgb(0xFF, 0xB7, 0x4D),

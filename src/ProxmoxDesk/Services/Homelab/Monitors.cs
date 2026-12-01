@@ -36,6 +36,7 @@ public static class MonitorFactory
     {
         ServiceType.Synology => new SynologyMonitor(c, secret ?? ""),
         ServiceType.Jellyfin => new JellyfinMonitor(c, secret ?? ""),
+        ServiceType.MikroTik => new MikroTikMonitor(c, secret ?? ""),
         ServiceType.ServerExporter => new ExporterMonitor(c, secret),
         ServiceType.Http => new HttpMonitor(c),
         ServiceType.Ping => new PingMonitor(c),

@@ -21,6 +21,11 @@ internal static class ServiceDialog
         ServiceType.Jellyfin =>
             "Jellyfin address, e.g. http://st50:8096 (Tailscale names work). Create an API key in Jellyfin: Dashboard › API Keys › +. " +
             "Shows active streams, transcoding, sessions and library counts.",
+        ServiceType.MikroTik =>
+            "Router address, e.g. 192.168.88.1. RouterOS 7: uses the REST API of the web service (www or www-ssl, so http:// or https://). " +
+            "RouterOS 6: uses the API service on port 8728 (IP › Services › api must be enabled). Use a user with the 'read' policy plus 'api' / 'rest-api'; " +
+            "a dedicated read-only group is a good idea. Shows internet and LAN throughput, packets, each port's link speed and VLANs, DHCP clients, CPU, RAM and temperature. " +
+            "WAN interface: leave empty to use the default route's interface, or enter e.g. ether1 or pppoe-out1.",
         ServiceType.ServerExporter =>
             "Host health (CPU, RAM, disks, network, uptime) from a metrics exporter.\n" +
             "No exporter installed? Fill in the Windows user and password below and Proxmox Desk reads the same numbers over WMI instead " +
@@ -40,6 +45,7 @@ internal static class ServiceDialog
     {
         ServiceType.Synology => "https://nas.lan:5001",
         ServiceType.Jellyfin => "http://st50:8096",
+        ServiceType.MikroTik => "192.168.88.1  (or https://router.lan, or 192.168.88.1:8728)",
         ServiceType.ServerExporter => "http://st50:9182",
         _ => "https://example.lan",
     };
@@ -82,19 +88,21 @@ internal static class ServiceDialog
             var t = Types[Math.Max(0, type.SelectedIndex)];
             help.Text = Help(t);
             url.Watermark = UrlHint(t);
-            var usesUrl = t is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.ServerExporter or ServiceType.Http;
+            var usesUrl = t is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.ServerExporter or ServiceType.Http;
             urlRow.IsVisible = usesUrl;
             selfSigned.IsVisible = usesUrl;
             hostRow.IsVisible = !usesUrl;
             portRow.IsVisible = t is ServiceType.Tcp or ServiceType.WindowsWmi;
-            userRow.IsVisible = t is ServiceType.Synology or ServiceType.WindowsWmi or ServiceType.ServerExporter;
+            userRow.IsVisible = t is ServiceType.Synology or ServiceType.MikroTik or ServiceType.WindowsWmi or ServiceType.ServerExporter;
             rdpRow.IsVisible = t is ServiceType.WindowsWmi or ServiceType.ServerExporter;
             otpRow.IsVisible = t == ServiceType.Synology;
             ((TextBlock)userRow.Children[0]).Text = t == ServiceType.ServerExporter ? "Windows user" : "User";
-            user.Watermark = t == ServiceType.WindowsWmi ? "Administrator or DOMAIN\\user" : "DSM user name";
-            secretRow.IsVisible = t is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.WindowsWmi or ServiceType.ServerExporter;
+            user.Watermark = t switch { ServiceType.WindowsWmi => "Administrator or DOMAIN\\user", ServiceType.MikroTik => "RouterOS user, e.g. monitor", _ => "DSM user name" };
+            secretRow.IsVisible = t is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.WindowsWmi or ServiceType.ServerExporter;
             ((TextBlock)secretRow.Children[0]).Text = t switch { ServiceType.Jellyfin => "API key", ServiceType.ServerExporter => "Windows password", _ => "Password" };
-            keywordRow.IsVisible = t == ServiceType.Http;
+            keywordRow.IsVisible = t is ServiceType.Http or ServiceType.MikroTik;
+            ((TextBlock)keywordRow.Children[0]).Text = t == ServiceType.MikroTik ? "WAN interface" : "Keyword";
+            keyword.Watermark = t == ServiceType.MikroTik ? "Optional, e.g. ether1 or pppoe-out1 (auto if empty)" : "Text the page must contain (optional)";
         }
         type.SelectionChanged += (_, _) => Refresh();
         Refresh();
@@ -128,7 +136,7 @@ internal static class ServiceDialog
 
         string? Validate(ServiceConfig s)
         {
-            var usesUrl = s.Type is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.ServerExporter or ServiceType.Http;
+            var usesUrl = s.Type is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.ServerExporter or ServiceType.Http;
             if (usesUrl && string.IsNullOrWhiteSpace(s.Url)) return "Enter the address.";
             if (!usesUrl && string.IsNullOrWhiteSpace(s.Host)) return "Enter the host.";
             if (s.Type is ServiceType.Synology or ServiceType.WindowsWmi && string.IsNullOrWhiteSpace(s.Username)) return "Enter the user name.";
@@ -162,7 +170,7 @@ internal static class ServiceDialog
                 using var mon = MonitorFactory.Create(s, secret.Text);
                 if (mon is SynologyMonitor syn) PrepareOtp(syn);
                 var snap = await mon.PollAsync(CancellationToken.None);
-                if (s.Type is ServiceType.ServerExporter) { await Task.Delay(1500); snap = await mon.PollAsync(CancellationToken.None); }
+                if (s.Type is ServiceType.ServerExporter or ServiceType.MikroTik) { await Task.Delay(1500); snap = await mon.PollAsync(CancellationToken.None); }
                 result.Text = $"{snap.Status}: {snap.Value}\n{snap.Subtitle}";
                 result.Foreground = snap.Status switch
                 {

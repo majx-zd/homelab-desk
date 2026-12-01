@@ -374,6 +374,142 @@ async def win_metrics(_):
     return web.Response(text="\n".join(lines) + "\n", content_type="text/plain")
 
 
+# ---------------------------------------------------------------- fake MikroTik RB3011 (RouterOS)
+# REST (RouterOS 7):  https://localhost:8006/rest/...  user "monitor" / "mt-pass" (basic auth)
+# Classic API (RouterOS 6 style): TCP 8728, same user.
+MT_START = time.time()
+MT_PORTS = ["ether1", "ether2", "ether3", "ether4", "ether5", "ether6", "ether7", "ether8", "ether9", "ether10", "sfp1"]
+MT_SPEED = {"ether1": (11e6, 1.2e6), "ether2": (6e6, 0.8e6), "ether3": (2.5e6, 0.3e6), "ether5": (0.6e6, 0.1e6), "ether6": (0.2e6, 0.05e6),
+            "bridge": (9e6, 9.5e6), "vlan10-lan": (7e6, 8e6), "vlan20-iot": (0.3e6, 0.2e6), "vlan30-guest": (0.9e6, 0.5e6)}
+MT_DOWN = {"ether4", "ether7", "ether8", "ether9", "sfp1"}
+
+
+def mt_counters(name):
+    t = time.time() - MT_START
+    rx, tx = MT_SPEED.get(name, (0, 0))
+    wob = 1
+    return {"rx-byte": str(int(1e10 + rx * t * wob)), "tx-byte": str(int(5e9 + tx * t * wob)),
+            "rx-packet": str(int(1e7 + rx * t / 900)), "tx-packet": str(int(5e6 + tx * t / 700))}
+
+
+def mt_menu(path):
+    if path == "/system/resource":
+        return [{"uptime": "12d4h31m7s", "version": "7.16.2 (stable)", "cpu-load": str(random.randint(3, 18)), "free-memory": "812589056",
+                 "total-memory": "1073741824", "board-name": "RB3011UiAS", "architecture-name": "arm", "cpu-count": "2"}]
+    if path == "/system/identity":
+        return [{"name": "home-gw"}]
+    if path == "/system/health":
+        return [{".id": "*1", "name": "voltage", "value": "24.1", "type": "V"}, {".id": "*2", "name": "temperature", "value": "41", "type": "C"}]
+    if path == "/interface":
+        out = []
+        for i, n in enumerate(MT_PORTS):
+            d = {".id": f"*{i+1}", "name": n, "type": "ether", "running": "false" if n in MT_DOWN else "true", "disabled": "true" if n == "ether9" else "false"}
+            if n == "ether1": d["comment"] = "ISP"
+            d.update(mt_counters(n)); out.append(d)
+        for n, t in (("bridge", "bridge"), ("vlan10-lan", "vlan"), ("vlan20-iot", "vlan"), ("vlan30-guest", "vlan")):
+            d = {"name": n, "type": t, "running": "true", "disabled": "false"}; d.update(mt_counters(n)); out.append(d)
+        return out
+    if path == "/ip/route":
+        return [{"dst-address": "0.0.0.0/0", "gateway": "203.0.113.0.1", "immediate-gw": "203.0.113.0.1%ether1", "active": "true", "disabled": "false"},
+                {"dst-address": "192.168.10.0/24", "gateway": "vlan10-lan", "active": "true"}]
+    if path == "/ip/address":
+        return [{"address": "203.0.113.10.77/22", "interface": "ether1", "disabled": "false"}, {"address": "192.168.10.1/24", "interface": "vlan10-lan", "disabled": "false"}]
+    if path == "/interface/bridge/port":
+        rows = [("ether2", "10"), ("ether3", "10"), ("ether4", "10"), ("ether5", "20"), ("ether6", "30"), ("ether7", "10"), ("ether8", "10"), ("ether10", "10"), ("sfp1", "1")]
+        return [{"interface": i, "bridge": "bridge", "pvid": p, "disabled": "false"} for i, p in rows]
+    if path == "/interface/bridge/vlan":
+        return [{"bridge": "bridge", "vlan-ids": "10", "tagged": "bridge,sfp1", "untagged": "ether2,ether3,ether4,ether7,ether8,ether10", "disabled": "false"},
+                {"bridge": "bridge", "vlan-ids": "20", "tagged": "bridge,ether3,sfp1", "untagged": "ether5", "disabled": "false"},
+                {"bridge": "bridge", "vlan-ids": "30", "tagged": "bridge,ether3,sfp1", "untagged": "ether6", "disabled": "false"}]
+    if path == "/interface/vlan":
+        return [{"name": "vlan10-lan", "vlan-id": "10", "interface": "bridge", "disabled": "false"},
+                {"name": "vlan20-iot", "vlan-id": "20", "interface": "bridge", "disabled": "false"},
+                {"name": "vlan30-guest", "vlan-id": "30", "interface": "bridge", "disabled": "false"}]
+    if path == "/ip/dhcp-server/lease":
+        return [{"address": f"192.168.10.{i}", "status": "bound" if i % 5 else "waiting"} for i in range(20, 52)]
+    return None
+
+
+def mt_monitor(numbers):
+    rates = {"ether1": "1Gbps", "ether2": "1Gbps", "ether3": "1Gbps", "ether5": "100Mbps", "ether6": "1Gbps", "ether10": "1Gbps"}
+    return [{"name": n, "status": "link-ok", "rate": rates.get(n, "1Gbps"), "full-duplex": "true"} for n in numbers.split(",") if n]
+
+
+def mt_auth_ok(request):
+    import base64
+    h = request.headers.get("Authorization", "")
+    return h.startswith("Basic ") and base64.b64decode(h[6:]).decode() == "monitor:mt-pass"
+
+
+async def mt_rest(request):
+    if not mt_auth_ok(request):
+        return web.json_response({"error": 401, "message": "Unauthorized"}, status=401)
+    path = "/" + request.match_info["tail"]
+    if request.method == "POST" and path == "/interface/ethernet/monitor":
+        body = await request.json()
+        return web.json_response(mt_monitor(body.get("numbers", "")))
+    rows = mt_menu(path)
+    if rows is None:
+        return web.json_response({"error": 400, "message": "no such command"}, status=400)
+    return web.json_response(rows)
+
+
+def _api_word(w):
+    b = w.encode(); n = len(b)
+    if n < 0x80: return bytes([n]) + b
+    if n < 0x4000: return struct.pack(">H", n | 0x8000) + b
+    return struct.pack(">I", n | 0xE0000000) + b
+
+
+async def _api_read_sentence(reader):
+    words = []
+    while True:
+        c = (await reader.readexactly(1))[0]
+        if c < 0x80: n = c
+        elif c & 0xC0 == 0x80: n = ((c & 0x3F) << 8) | (await reader.readexactly(1))[0]
+        else: n = int.from_bytes(bytes([c & 0x1F]) + await reader.readexactly(2 if c & 0xE0 == 0xC0 else 3), "big")
+        if n == 0: return words
+        words.append((await reader.readexactly(n)).decode())
+
+
+async def mt_api_client(reader, writer):
+    logged = False
+    try:
+        while True:
+            words = await _api_read_sentence(reader)
+            if not words: continue
+            cmd, attrs = words[0], dict(w[1:].split("=", 1) for w in words[1:] if w.startswith("=") and "=" in w[1:])
+            out = b""
+            if cmd == "/login":
+                if attrs.get("name") == "monitor" and attrs.get("password") == "mt-pass":
+                    logged = True; out = _api_word("!done") + b"\0"
+                else:
+                    out = _api_word("!trap") + _api_word("=message=invalid user name or password (6)") + b"\0" + _api_word("!done") + b"\0"
+            elif not logged:
+                out = _api_word("!fatal") + _api_word("not logged in") + b"\0"
+            elif cmd == "/interface/ethernet/monitor":
+                for r in mt_monitor(attrs.get("numbers", "")):
+                    out += _api_word("!re") + b"".join(_api_word(f"={k}={v}") for k, v in r.items()) + b"\0"
+                out += _api_word("!done") + b"\0"
+            else:
+                rows = mt_menu(cmd[:-6] if cmd.endswith("/print") else cmd)
+                if rows is None:
+                    out = _api_word("!trap") + _api_word("=message=no such command") + b"\0" + _api_word("!done") + b"\0"
+                else:
+                    for r in rows:
+                        out += _api_word("!re") + b"".join(_api_word(f"={k}={v}") for k, v in r.items()) + b"\0"
+                    out += _api_word("!done") + b"\0"
+            writer.write(out); await writer.drain()
+    except (asyncio.IncompleteReadError, ConnectionError):
+        pass
+    finally:
+        writer.close()
+
+
+async def mt_api_start(app):
+    app["mt_api"] = await asyncio.start_server(mt_api_client, "0.0.0.0", int(os.environ.get("MT_API_PORT", 8728)))
+
+
 def make_app():
     app = web.Application(middlewares=[auth_mw])
     r = app.router
@@ -401,6 +537,8 @@ def make_app():
     r.add_get("/Sessions", jf_sessions)
     r.add_get("/Items/Counts", jf_counts)
     r.add_get("/metrics", win_metrics)
+    r.add_route("*", "/rest/{tail:.*}", mt_rest)
+    app.on_startup.append(mt_api_start)
     return app
 
 
