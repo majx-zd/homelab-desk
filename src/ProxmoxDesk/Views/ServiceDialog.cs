@@ -15,15 +15,15 @@ internal static class ServiceDialog
     private static string Help(ServiceType t) => t switch
     {
         ServiceType.Synology =>
-            "DSM address, e.g. https://nas.lan:5001 or http://192.168.1.20:5000, and an administrator account. " +
+            "DSM address, e.g. nas.lan or 192.168.1.20, and an administrator account. Port: 5001 (https), or 5000 for http://. " +
             "If the account uses 2-step verification, type the current code from your authenticator app in '2-step code' and press Test or Save once: " +
             "Proxmox Desk then remembers this device and won't ask again. Shows CPU, RAM, network, temperature, volumes and every disk.",
         ServiceType.Jellyfin =>
-            "Jellyfin address, e.g. http://st50:8096 (Tailscale names work). Create an API key in Jellyfin: Dashboard › API Keys › +. " +
+            "Jellyfin address, e.g. st50 (Tailscale names work). Port: 8096, or 8920 for https://. Create an API key in Jellyfin: Dashboard › API Keys › +. " +
             "Shows active streams, transcoding, sessions and library counts.",
         ServiceType.MikroTik =>
             "Router address, e.g. 192.168.88.1. RouterOS 7: uses the REST API of the web service (www or www-ssl, so http:// or https://). " +
-            "RouterOS 6: uses the API service on port 8728 (IP › Services › api must be enabled). Use a user with the 'read' policy plus 'api' / 'rest-api'; " +
+            "Port: 80 for www, 443 for www-ssl. RouterOS 6: set the port to 8728 to use the API service (IP › Services › api must be enabled). Use a user with the 'read' policy plus 'api' / 'rest-api'; " +
             "a dedicated read-only group is a good idea. Shows internet and LAN throughput, packets, each port's link speed and VLANs, DHCP clients, CPU, RAM and temperature. " +
             "WAN interface: leave empty to use the default route's interface, or enter e.g. ether1 or pppoe-out1.",
         ServiceType.Tailscale =>
@@ -34,25 +34,25 @@ internal static class ServiceDialog
             "Host health (CPU, RAM, disks, network, uptime) from a metrics exporter.\n" +
             "No exporter installed? Fill in the Windows user and password below and Proxmox Desk reads the same numbers over WMI instead " +
             "(or pick the 'Windows server (user + password)' type).\n" +
-            "Windows Server: install windows_exporter (github.com/prometheus-community/windows_exporter) and use http://st50:9182.\n" +
-            "Linux: install prometheus-node-exporter and use http://host:9100.",
+            "Windows Server: install windows_exporter (github.com/prometheus-community/windows_exporter) (port 9182).\n" +
+            "Linux: install prometheus-node-exporter and set the port to 9100.",
         ServiceType.WindowsWmi =>
             "Windows Server health with just a user and password, nothing to install. Host: name or IP (Tailscale works). " +
-            "User: Administrator, or DOMAIN\\user. Uses WinRM (on by default on Windows Server), then DCOM. Port: leave 0 for WinRM's default 5985. " +
+            "User: Administrator, or DOMAIN\\user. Uses WinRM (on by default on Windows Server), then DCOM. Port: 5985 is WinRM's default. " +
             "Proxmox Desk must run on Windows for this type.",
-        ServiceType.Http => "Any web page or API, e.g. https://router.lan. Up if it answers with a status below 400. Optionally require some text in the page.",
+        ServiceType.Http => "Any web page or API, e.g. router.lan or https://router.lan/status. Port: 443, or 80 for http://. Up if it answers with a status below 400. Optionally require some text in the page.",
         ServiceType.Ping => "Host name or IP to ping, e.g. 192.168.1.1 or st50 (Tailscale).",
         _ => "Host and TCP port that must accept connections, e.g. st50 port 3389 (RDP) or 22 (SSH).",
     };
 
     private static string UrlHint(ServiceType t) => t switch
     {
-        ServiceType.Synology => "https://nas.lan:5001",
-        ServiceType.Jellyfin => "http://st50:8096",
+        ServiceType.Synology => "nas.lan or 192.168.1.20",
+        ServiceType.Jellyfin => "st50 or 192.168.1.30",
         ServiceType.Tailscale => "Leave empty (https://api.tailscale.com)",
-        ServiceType.MikroTik => "192.168.88.1  (or https://router.lan, or 192.168.88.1:8728)",
-        ServiceType.ServerExporter => "http://st50:9182",
-        _ => "https://example.lan",
+        ServiceType.MikroTik => "192.168.88.1 or router.lan",
+        ServiceType.ServerExporter => "st50 or 192.168.1.40",
+        _ => "example.lan or https://example.lan/path",
     };
 
     public static async Task<ServiceConfig?> ShowAsync(Window owner, ServiceConfig? existing)
@@ -60,9 +60,21 @@ internal static class ServiceDialog
         var c = existing;
         var type = new ComboBox { ItemsSource = Types.Select(ServiceConfig.TypeName).ToList(), SelectedIndex = Array.IndexOf(Types, c?.Type ?? ServiceType.Synology), HorizontalAlignment = HorizontalAlignment.Stretch };
         var name = new TextBox { Watermark = "Name, e.g. Synology DS920+ or ST50 Jellyfin", Text = c?.Name ?? "" };
-        var url = new TextBox { Text = c?.Url ?? "" };
+        var (addrText, addrPortValue) = SplitPort(c?.Url ?? "");
+        var url = new TextBox { Text = addrText };
+        var addrPort = new NumericUpDown { Minimum = 1, Maximum = 65535, FormatString = "0", ShowButtonSpinner = false, Width = 90, Watermark = "port" };
         var host = new TextBox { Watermark = "Host or IP (Tailscale names work)", Text = c?.Host ?? "" };
-        var port = new NumericUpDown { Minimum = 0, Maximum = 65535, Value = c?.Port ?? 0, FormatString = "0", ShowButtonSpinner = false, Width = 110 };
+        var port = new NumericUpDown { Minimum = 0, Maximum = 65535, Value = c?.Port is > 0 ? c.Port : null, FormatString = "0", ShowButtonSpinner = false, Width = 90, Watermark = "port" };
+        // The port boxes follow the type (and http/https) until you type your own port.
+        // A saved address without a port has always meant the scheme's port (80/443): show that, not a new suggestion.
+        if (addrPortValue is null && addrText.Length > 0 && c is not null && c.Type != ServiceType.Tailscale)
+            addrPortValue = addrText.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? 443 : 80;
+        bool addrPortManual = addrPortValue is not null, hostPortManual = c?.Port is > 0, settingPort = false;
+        addrPort.Value = addrPortValue;
+        addrPort.ValueChanged += (_, _) => { if (!settingPort) addrPortManual = true; };
+        port.ValueChanged += (_, _) => { if (!settingPort) hostPortManual = true; };
+        ToolTip.SetTip(addrPort, "Port. Suggested for the service type; type your own to change it.");
+        ToolTip.SetTip(port, "Port. Suggested for the service type; type your own to change it.");
         var user = new TextBox { Watermark = "DSM user name", Text = c?.Username ?? "" };
         var secret = new TextBox { PasswordChar = '●', Text = ProfileStore.Unprotect(c?.ProtectedSecret) ?? "" };
         var otp = new TextBox { Watermark = c?.ProtectedDeviceId is null ? "Only if the account uses 2-step verification" : "This device is already trusted (leave empty)", MaxLength = 10 };
@@ -82,9 +94,8 @@ internal static class ServiceDialog
         var ok = new Button { Content = existing is null ? "Add" : "Save", IsDefault = true, Classes = { "accent" } };
         var cancel = new Button { Content = "Cancel", IsCancel = true };
 
-        var urlRow = Labeled("Address", url);
-        var hostRow = Labeled("Host", host);
-        var portRow = Labeled("Port", port);
+        var urlRow = Labeled("Address", WithPort(url, addrPort));
+        var hostRow = Labeled("Host", WithPort(host, port));
         var userRow = Labeled("User", user);
         var secretRow = Labeled("Password", secret);
         var keywordRow = Labeled("Keyword", keyword);
@@ -99,12 +110,14 @@ internal static class ServiceDialog
             urlRow.IsVisible = usesUrl;
             selfSigned.IsVisible = usesUrl && t != ServiceType.Tailscale;
             hostRow.IsVisible = !usesUrl;
-            portRow.IsVisible = t is ServiceType.Tcp or ServiceType.WindowsWmi;
+            addrPort.IsVisible = t != ServiceType.Tailscale;
+            port.IsVisible = t is ServiceType.Tcp or ServiceType.WindowsWmi;
+            SuggestPorts();
             userRow.IsVisible = t is ServiceType.Synology or ServiceType.MikroTik or ServiceType.WindowsWmi or ServiceType.ServerExporter;
             rdpRow.IsVisible = t is ServiceType.WindowsWmi or ServiceType.ServerExporter;
             otpRow.IsVisible = t == ServiceType.Synology;
             ((TextBlock)userRow.Children[0]).Text = t == ServiceType.ServerExporter ? "Windows user" : "User";
-            user.Watermark = t switch { ServiceType.WindowsWmi => "Administrator or DOMAIN\\user", ServiceType.MikroTik => "RouterOS user, e.g. monitor", _ => "DSM user name" };
+            user.Watermark = t switch { ServiceType.WindowsWmi => "Administrator or DOMAIN\\user", ServiceType.ServerExporter => "Optional: Administrator or DOMAIN\\user", ServiceType.MikroTik => "RouterOS user, e.g. monitor", _ => "DSM user name" };
             secretRow.IsVisible = t is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.Tailscale or ServiceType.WindowsWmi or ServiceType.ServerExporter;
             ((TextBlock)secretRow.Children[0]).Text = t switch { ServiceType.Jellyfin => "API key", ServiceType.Tailscale => "API token", ServiceType.ServerExporter => "Windows password", _ => "Password" };
             keywordRow.IsVisible = t is ServiceType.Http or ServiceType.MikroTik or ServiceType.Tailscale;
@@ -118,6 +131,25 @@ internal static class ServiceDialog
             ((TextBlock)urlRow.Children[0]).Text = t == ServiceType.Tailscale ? "API server" : "Address";
             secret.Watermark = t == ServiceType.Tailscale ? "Optional: tskey-api-…" : "";
         }
+        void SuggestPorts()
+        {
+            var t = Types[Math.Max(0, type.SelectedIndex)];
+            settingPort = true;
+            if (!addrPortManual) addrPort.Value = DefaultPort(t, url.Text ?? "");
+            if (!hostPortManual) port.Value = t == ServiceType.WindowsWmi ? 5985 : null;
+            settingPort = false;
+        }
+        // http:// vs https:// changes the suggestion (e.g. DSM 5000 / 5001).
+        url.TextChanged += (_, _) => SuggestPorts();
+        // A port typed into the address ("nas:5001") moves into the port box.
+        url.LostFocus += (_, _) =>
+        {
+            var (a, p) = SplitPort(url.Text ?? "");
+            if (p is null) return;
+            url.Text = a;
+            settingPort = true; addrPort.Value = p; settingPort = false;
+            addrPortManual = true;
+        };
         type.SelectionChanged += (_, _) => Refresh();
         Refresh();
 
@@ -137,7 +169,9 @@ internal static class ServiceDialog
                  : !string.IsNullOrWhiteSpace(url.Text) ? url.Text.Trim()
                  : !string.IsNullOrWhiteSpace(host.Text) ? host.Text.Trim()
                  : ServiceConfig.TypeName(Types[Math.Max(0, type.SelectedIndex)]),
-            Url = url.Text?.Trim() ?? "",
+            Url = Types[Math.Max(0, type.SelectedIndex)] == ServiceType.Tailscale && !addrPortManual
+                ? url.Text?.Trim() ?? ""
+                : JoinPort(url.Text ?? "", (int?)addrPort.Value),
             Host = host.Text?.Trim() ?? "",
             Port = (int)(port.Value ?? 0),
             Username = user.Text?.Trim() ?? "",
@@ -210,8 +244,8 @@ internal static class ServiceDialog
             Spacing = 8,
             Children =
             {
-                Labeled("Type", type), help, Labeled("Name", name), urlRow, hostRow, portRow, userRow, secretRow, otpRow, keywordRow,
-                selfSigned, rdpRow, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { Labeled("Check every (s)", interval, 110), wide } },
+                Labeled("Type", type), help, Labeled("Name", name), urlRow, hostRow, userRow, secretRow, otpRow, keywordRow,
+                selfSigned, rdpRow, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { Labeled("Check every (s)", interval), wide } },
                 result, buttons,
             },
         };
@@ -255,7 +289,60 @@ internal static class ServiceDialog
         return await w.ShowDialog<ServiceConfig?>(owner);
     }
 
-    private static Grid Labeled(string label, Control c, double labelWidth = 90)
+    /// <summary>Usual port for a service type, considering http:// or https:// if typed.</summary>
+    internal static int? DefaultPort(ServiceType t, string address)
+    {
+        var a = address.Trim().ToLowerInvariant();
+        bool http = a.StartsWith("http://"), https = a.StartsWith("https://");
+        return t switch
+        {
+            ServiceType.Synology => http ? 5000 : 5001,
+            ServiceType.Jellyfin => https ? 8920 : 8096,
+            ServiceType.MikroTik => https ? 443 : 80,
+            ServiceType.ServerExporter => 9182,
+            ServiceType.Http => http ? 80 : 443,
+            ServiceType.Tailscale => null,
+            _ => null,
+        };
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex HostPort =
+        new(@"^(?<scheme>[a-zA-Z][a-zA-Z0-9+.-]*://)?(?<host>\[[^\]]+\]|[^/:?#]+)(:(?<port>\d{1,5}))?(?<rest>[/?#].*)?$");
+
+    /// <summary>"https://nas:5001/x" → ("https://nas/x", 5001).</summary>
+    internal static (string address, int? port) SplitPort(string url)
+    {
+        var u = url.Trim();
+        var m = HostPort.Match(u);
+        if (!m.Success || !m.Groups["port"].Success) return (u, null);
+        var p = int.Parse(m.Groups["port"].Value);
+        if (p is < 1 or > 65535) return (u, null);
+        return (m.Groups["scheme"].Value + m.Groups["host"].Value + m.Groups["rest"].Value, p);
+    }
+
+    /// <summary>("https://nas/x", 5001) → "https://nas:5001/x".</summary>
+    internal static string JoinPort(string address, int? port)
+    {
+        var (a, typed) = SplitPort(address);
+        port ??= typed;
+        if (a.Length == 0 || port is null) return a;
+        var m = HostPort.Match(a);
+        if (!m.Success) return a;
+        return $"{m.Groups["scheme"].Value}{m.Groups["host"].Value}:{port}{m.Groups["rest"].Value}";
+    }
+
+    private static Grid WithPort(TextBox box, NumericUpDown port)
+    {
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
+        g.Children.Add(box);
+        var colon = new TextBlock { Text = ":", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0), FontWeight = FontWeight.Bold };
+        colon.Bind(Visual.IsVisibleProperty, port.GetObservable(Visual.IsVisibleProperty));
+        Grid.SetColumn(colon, 1); g.Children.Add(colon);
+        Grid.SetColumn(port, 2); g.Children.Add(port);
+        return g;
+    }
+
+    private static Grid Labeled(string label, Control c, double labelWidth = 125)
     {
         var g = new Grid { ColumnDefinitions = new ColumnDefinitions($"{labelWidth},*") };
         g.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
