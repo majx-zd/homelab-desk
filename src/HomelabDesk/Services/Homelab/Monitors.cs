@@ -50,6 +50,7 @@ public static class MonitorFactory
 {
     public static IServiceMonitor Create(ServiceConfig c, string? secret) => c.Type switch
     {
+        ServiceType.Proxmox => new ProxmoxMonitor(c, secret),
         ServiceType.Synology => new SynologyMonitor(c, secret ?? ""),
         ServiceType.Jellyfin => new JellyfinMonitor(c, secret ?? ""),
         ServiceType.MikroTik => new MikroTikMonitor(c, secret ?? ""),

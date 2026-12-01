@@ -71,6 +71,7 @@ public sealed partial class ProxmoxClient : IDisposable
     {
         if (errors == SslPolicyErrors.None) return true;
         if (cert is null) return false;
+        if (_profile.AcceptAnyCertificate) return true;
         var fp = Fingerprint(cert);
         if (!string.IsNullOrEmpty(_profile.TrustedFingerprint) &&
             string.Equals(fp, _profile.TrustedFingerprint, StringComparison.OrdinalIgnoreCase))

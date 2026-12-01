@@ -23,6 +23,8 @@ public sealed class ConnectionProfile
     /// <summary>Password or token secret. Protected with DPAPI on Windows, base64 elsewhere.</summary>
     public string? ProtectedSecret { get; set; }
 
+    /// <summary>Homelab Proxmox tile with 'Allow self-signed certificate': accept any certificate (not saved).</summary>
+    [JsonIgnore] public bool AcceptAnyCertificate { get; set; }
     [JsonIgnore] public string DisplayName => string.IsNullOrWhiteSpace(Name) ? Host : Name;
     public override string ToString() => DisplayName;
 }

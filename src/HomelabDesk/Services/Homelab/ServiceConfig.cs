@@ -1,6 +1,6 @@
 namespace ProxmoxDesk.Services.Homelab;
 
-public enum ServiceType { Synology, Jellyfin, MikroTik, Tailscale, WindowsWmi, ServerExporter, Http, Ping, Tcp }
+public enum ServiceType { Synology, Jellyfin, MikroTik, Tailscale, WindowsWmi, ServerExporter, Http, Ping, Tcp, Proxmox }
 
 public enum ServiceStatus { Unknown, Up, Warning, Down }
 
@@ -56,6 +56,7 @@ public sealed class ServiceConfig
 
     public static string TypeName(ServiceType t) => t switch
     {
+        ServiceType.Proxmox => "Proxmox VE",
         ServiceType.Synology => "Synology NAS",
         ServiceType.Jellyfin => "Jellyfin",
         ServiceType.MikroTik => "MikroTik router",

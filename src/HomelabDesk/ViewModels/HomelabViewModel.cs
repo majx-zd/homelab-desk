@@ -501,7 +501,7 @@ public static class HomelabIcons
         ServiceType.Jellyfin => Media,
         ServiceType.MikroTik => Router,
         ServiceType.Tailscale => Mesh,
-        ServiceType.ServerExporter => Tower,
+        ServiceType.ServerExporter or ServiceType.Proxmox => Tower,
         ServiceType.Http => Globe,
         ServiceType.Ping => Ping,
         ServiceType.WindowsWmi => Tower,
@@ -510,6 +510,7 @@ public static class HomelabIcons
 
     private static Color C(ServiceType t) => t switch
     {
+        ServiceType.Proxmox => Color.FromRgb(0xE5, 0x70, 0x00),
         ServiceType.Synology => Color.FromRgb(0x4F, 0xA3, 0xF7),
         ServiceType.Jellyfin => Color.FromRgb(0xAA, 0x5C, 0xC3),
         ServiceType.MikroTik => Color.FromRgb(0xE5, 0x5B, 0x5B),

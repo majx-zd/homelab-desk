@@ -10,10 +10,15 @@ namespace ProxmoxDesk.Views;
 /// <summary>Add / edit dialog for a homelab service.</summary>
 internal static class ServiceDialog
 {
-    private static readonly ServiceType[] Types = Enum.GetValues<ServiceType>();
+    private static readonly ServiceType[] Types = Enum.GetValues<ServiceType>().OrderBy(t => t == ServiceType.Proxmox ? 0 : 1).ToArray();
 
     private static string Help(ServiceType t) => t switch
     {
+        ServiceType.Proxmox =>
+            "Proxmox VE server or cluster: nodes, CPU, RAM, running VMs and containers, storage. Address: the node's IP or name (Tailscale works), port 8006. " +
+            "Leave User and Password empty to use the Proxmox tab's login (shows the server you're connected to there). " +
+            "Or enter root@pam and its password, or an API token: user like root@pam!desk and the token secret as the password " +
+            "(Datacenter › Permissions › API Tokens; best if the account uses 2FA). A read-only token with the PVEAuditor role is enough.",
         ServiceType.Synology =>
             "DSM address, e.g. nas.lan or 192.168.1.20, and an administrator account. Port: 5001 (https), or 5000 for http://. " +
             "If the account uses 2-step verification, type the current code from your authenticator app in '2-step code' and press Test or Save once: " +
@@ -47,6 +52,7 @@ internal static class ServiceDialog
 
     private static string UrlHint(ServiceType t) => t switch
     {
+        ServiceType.Proxmox => "pve.lan or 192.168.1.10",
         ServiceType.Synology => "nas.lan or 192.168.1.20",
         ServiceType.Jellyfin => "st50 or 192.168.1.30",
         ServiceType.Tailscale => "Leave empty (https://api.tailscale.com)",
@@ -106,19 +112,19 @@ internal static class ServiceDialog
             var t = Types[Math.Max(0, type.SelectedIndex)];
             help.Text = Help(t);
             url.Watermark = UrlHint(t);
-            var usesUrl = t is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.Tailscale or ServiceType.ServerExporter or ServiceType.Http;
+            var usesUrl = t is ServiceType.Proxmox or ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.Tailscale or ServiceType.ServerExporter or ServiceType.Http;
             urlRow.IsVisible = usesUrl;
             selfSigned.IsVisible = usesUrl && t != ServiceType.Tailscale;
             hostRow.IsVisible = !usesUrl;
             addrPort.IsVisible = t != ServiceType.Tailscale;
             port.IsVisible = t is ServiceType.Tcp or ServiceType.WindowsWmi;
             SuggestPorts();
-            userRow.IsVisible = t is ServiceType.Synology or ServiceType.MikroTik or ServiceType.WindowsWmi or ServiceType.ServerExporter;
+            userRow.IsVisible = t is ServiceType.Proxmox or ServiceType.Synology or ServiceType.MikroTik or ServiceType.WindowsWmi or ServiceType.ServerExporter;
             rdpRow.IsVisible = t is ServiceType.WindowsWmi or ServiceType.ServerExporter;
             otpRow.IsVisible = t == ServiceType.Synology;
             ((TextBlock)userRow.Children[0]).Text = t == ServiceType.ServerExporter ? "Windows user" : "User";
-            user.Watermark = t switch { ServiceType.WindowsWmi => "Administrator or DOMAIN\\user", ServiceType.ServerExporter => "Optional: Administrator or DOMAIN\\user", ServiceType.MikroTik => "RouterOS user, e.g. monitor", _ => "DSM user name" };
-            secretRow.IsVisible = t is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.Tailscale or ServiceType.WindowsWmi or ServiceType.ServerExporter;
+            user.Watermark = t switch { ServiceType.WindowsWmi => "Administrator or DOMAIN\\user", ServiceType.ServerExporter => "Optional: Administrator or DOMAIN\\user", ServiceType.MikroTik => "RouterOS user, e.g. monitor", ServiceType.Proxmox => "Empty = Proxmox tab login, or root@pam / root@pam!desk", _ => "DSM user name" };
+            secretRow.IsVisible = t is ServiceType.Proxmox or ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.Tailscale or ServiceType.WindowsWmi or ServiceType.ServerExporter;
             ((TextBlock)secretRow.Children[0]).Text = t switch { ServiceType.Jellyfin => "API key", ServiceType.Tailscale => "API token", ServiceType.ServerExporter => "Windows password", _ => "Password" };
             keywordRow.IsVisible = t is ServiceType.Http or ServiceType.MikroTik or ServiceType.Tailscale;
             ((TextBlock)keywordRow.Children[0]).Text = t switch { ServiceType.MikroTik => "WAN interface", ServiceType.Tailscale => "Tailnet", _ => "Keyword" };
@@ -129,7 +135,8 @@ internal static class ServiceDialog
                 _ => "Text the page must contain (optional)",
             };
             ((TextBlock)urlRow.Children[0]).Text = t == ServiceType.Tailscale ? "API server" : "Address";
-            secret.Watermark = t == ServiceType.Tailscale ? "Optional: tskey-api-…" : "";
+            secret.Watermark = t switch { ServiceType.Tailscale => "Optional: tskey-api-…", ServiceType.Proxmox => "Password or API token secret", _ => "" };
+            if (t == ServiceType.Proxmox && existing is null) selfSigned.IsChecked = true;
         }
         void SuggestPorts()
         {
@@ -188,7 +195,7 @@ internal static class ServiceDialog
 
         string? Validate(ServiceConfig s)
         {
-            var usesUrl = s.Type is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.Tailscale or ServiceType.ServerExporter or ServiceType.Http;
+            var usesUrl = s.Type is ServiceType.Proxmox or ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.Tailscale or ServiceType.ServerExporter or ServiceType.Http;
             if (usesUrl && s.Type != ServiceType.Tailscale && string.IsNullOrWhiteSpace(s.Url)) return "Enter the address.";
             if (!usesUrl && string.IsNullOrWhiteSpace(s.Host)) return "Enter the host.";
             if (s.Type is ServiceType.Synology or ServiceType.WindowsWmi && string.IsNullOrWhiteSpace(s.Username)) return "Enter the user name.";
@@ -296,6 +303,7 @@ internal static class ServiceDialog
         bool http = a.StartsWith("http://"), https = a.StartsWith("https://");
         return t switch
         {
+            ServiceType.Proxmox => 8006,
             ServiceType.Synology => http ? 5000 : 5001,
             ServiceType.Jellyfin => https ? 8920 : 8096,
             ServiceType.MikroTik => https ? 443 : 80,

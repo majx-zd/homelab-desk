@@ -23,6 +23,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     public MainViewModel(ProxmoxClient client, IDialogs dialogs, Services.AppSettings settings)
     {
         _client = client;
+        Services.Homelab.ProxmoxMonitor.Session = client;
         _dialogs = dialogs;
         _settings = settings;
         var refreshSeconds = settings.RefreshSeconds;
@@ -657,6 +658,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         _detailsCts?.Cancel();
         Homelab.Dispose();
         await CloseConsole();
+        if (Services.Homelab.ProxmoxMonitor.Session == _client) Services.Homelab.ProxmoxMonitor.Session = null;
         _client.Dispose();
     }
 }
