@@ -54,6 +54,9 @@ internal static class ServiceDialog
         var selfSigned = new CheckBox { Content = "Allow self-signed certificate", IsChecked = c?.AllowSelfSigned ?? false };
         var keyword = new TextBox { Watermark = "Text the page must contain (optional)", Text = c?.Keyword ?? "" };
         var interval = new NumericUpDown { Minimum = 3, Maximum = 3600, Value = c?.IntervalSeconds ?? 10, FormatString = "0", Width = 110 };
+        var rdp = new CheckBox { Content = "Remote Desktop button", IsChecked = c?.EnableRdp ?? true };
+        var rdpPort = new NumericUpDown { Minimum = 1, Maximum = 65535, Value = c?.RdpPort is > 0 ? c.RdpPort : 3389, FormatString = "0", ShowButtonSpinner = false, Width = 110 };
+        var rdpRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { rdp, new TextBlock { Text = "RDP port", VerticalAlignment = VerticalAlignment.Center }, rdpPort } };
         var wide = new CheckBox { Content = "Wide tile", IsChecked = c?.Wide ?? false };
         var help = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0x8A, 0x93, 0xA0)) };
         var result = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, IsVisible = false };
@@ -78,10 +81,12 @@ internal static class ServiceDialog
             selfSigned.IsVisible = usesUrl;
             hostRow.IsVisible = !usesUrl;
             portRow.IsVisible = t is ServiceType.Tcp or ServiceType.WindowsWmi;
-            userRow.IsVisible = t is ServiceType.Synology or ServiceType.WindowsWmi;
+            userRow.IsVisible = t is ServiceType.Synology or ServiceType.WindowsWmi or ServiceType.ServerExporter;
+            rdpRow.IsVisible = t is ServiceType.WindowsWmi or ServiceType.ServerExporter;
+            ((TextBlock)userRow.Children[0]).Text = t == ServiceType.ServerExporter ? "RDP user" : "User";
             user.Watermark = t == ServiceType.WindowsWmi ? "Administrator or DOMAIN\\user" : "DSM user name";
-            secretRow.IsVisible = t is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.WindowsWmi;
-            ((TextBlock)secretRow.Children[0]).Text = t == ServiceType.Jellyfin ? "API key" : "Password";
+            secretRow.IsVisible = t is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.WindowsWmi or ServiceType.ServerExporter;
+            ((TextBlock)secretRow.Children[0]).Text = t switch { ServiceType.Jellyfin => "API key", ServiceType.ServerExporter => "RDP password", _ => "Password" };
             keywordRow.IsVisible = t == ServiceType.Http;
         }
         type.SelectionChanged += (_, _) => Refresh();
@@ -101,6 +106,8 @@ internal static class ServiceDialog
             Keyword = keyword.Text?.Trim() ?? "",
             IntervalSeconds = (int)(interval.Value ?? 10),
             Wide = wide.IsChecked == true,
+            EnableRdp = rdp.IsChecked == true,
+            RdpPort = (int)(rdpPort.Value ?? 3389),
         };
 
         string? Validate(ServiceConfig s)
@@ -149,7 +156,7 @@ internal static class ServiceDialog
             Children =
             {
                 Labeled("Type", type), help, Labeled("Name", name), urlRow, hostRow, portRow, userRow, secretRow, keywordRow,
-                selfSigned, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { Labeled("Check every (s)", interval, 110), wide } },
+                selfSigned, rdpRow, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { Labeled("Check every (s)", interval, 110), wide } },
                 result, buttons,
             },
         };

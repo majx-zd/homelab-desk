@@ -13,6 +13,7 @@ It shows your whole cluster at a glance and has a built-in VNC console, so you d
   - **Synology NAS** (DSM API): CPU, RAM, network, temperature, uptime, every volume and every disk with temperature and SMART status. Use an admin account without 2-step verification.
   - **Jellyfin**: active streams (who, what, direct play or transcode, paused), sessions and library counts. Needs an API key from *Dashboard › API Keys*.
   - **Windows server (user + password)**: CPU, RAM, disks, network and uptime over WMI (WinRM, falling back to DCOM). Nothing to install on the server. Only works when Proxmox Desk runs on Windows.
+  - **Remote Desktop**: Windows server tiles get a *Remote Desktop* button. On Windows it saves the tile's user and password in Windows Credential Manager (`TERMSRV/host`) and opens the built-in Remote Desktop client (mstsc) already signed in. On Linux it starts xfreerdp. The RDP port can be changed per tile.
   - **Windows / Linux server**: CPU, RAM, disks, network and uptime from [windows_exporter](https://github.com/prometheus-community/windows_exporter) (port 9182) or node_exporter (port 9100).
   - **Website / HTTP**: status code, response time, optional keyword and TLS certificate expiry.
   - **Ping** and **TCP port** checks.

@@ -30,6 +30,7 @@ public sealed partial class ServiceTileViewModel : ObservableObject, IDisposable
     public IBrush AccentBrush => HomelabIcons.Accent(Config.Type);
     public IBrush AccentDim => HomelabIcons.AccentDim(Config.Type);
     public double TileWidth => Config.Wide ? 630 : 305;
+    public bool CanRdp => Config.EnableRdp && RdpLauncher.Supports(Config.Type);
 
     [ObservableProperty] private string _value = "Checking…";
     [ObservableProperty] private string _subtitle = "";
@@ -210,6 +211,13 @@ public sealed partial class HomelabViewModel : ObservableObject, IDisposable
         tile.Dispose();
         Services.Remove(tile);
         Save();
+    }
+
+    [RelayCommand]
+    private async Task RemoteDesktop(ServiceTileViewModel tile)
+    {
+        var err = RdpLauncher.Launch(tile.Config, ProfileStore.Unprotect(tile.Config.ProtectedSecret));
+        if (err is not null) await _dialogs.ShowTextAsync("Remote Desktop", err);
     }
 
     [RelayCommand]

@@ -23,6 +23,9 @@ public sealed class ServiceConfig
     public string Keyword { get; set; } = "";
     public int IntervalSeconds { get; set; } = 10;
     public bool Wide { get; set; }
+    /// <summary>Show a Remote Desktop button on Windows server tiles.</summary>
+    public bool EnableRdp { get; set; } = true;
+    public int RdpPort { get; set; } = 3389;
 
     public static string TypeName(ServiceType t) => t switch
     {

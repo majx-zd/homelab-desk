@@ -166,6 +166,14 @@
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
+                  <Button Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,6,0,0" IsVisible="{Binding CanRdp}"
+                          ToolTip.Tip="Open a Remote Desktop session (signs in with the saved user and password)"
+                          Command="{Binding $parent[ItemsControl].((vm:HomelabViewModel)DataContext).RemoteDesktopCommand}" CommandParameter="{Binding}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <PathIcon Data="M3 4h18a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-7v2h3v2H7v-2h3v-2H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm1 2v9h16V6z M9 8.5l5 2-5 2z" Width="14" Height="14" />
+                      <TextBlock Text="Remote Desktop" FontWeight="SemiBold" />
+                    </StackPanel>
+                  </Button>
                   <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" Margin="0,6,0,0">
                     <TextBlock Text="{Binding UpdatedText}" Classes="muted" FontSize="11" VerticalAlignment="Center" />
                     <Button Grid.Column="1" Content="◀" Padding="6,2" FontSize="10" Margin="0,0,2,0" ToolTip.Tip="Move left"
