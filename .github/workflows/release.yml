@@ -1,6 +1,12 @@
-# Builds the Windows exe and publishes a GitHub release whenever the <Version> in
-# src/HomelabDesk/HomelabDesk.csproj changes on main (e.g. 1.5.0 -> tag v1.5.0).
-# A release that already exists is left alone. You can also run it by hand from the Actions tab.
+# Builds the Windows exe and the Android APK and publishes a GitHub release whenever the <Version> in
+# src/HomelabDesk/HomelabDesk.csproj changes on main (e.g. 1.8.0 -> tag v1.8.0).
+# A release that already exists is left alone. You can also run it by hand from the Actions tab;
+# tick "android_only" to rebuild just the APK of the current version and replace it in the existing release
+# (for example after adding the signing secrets).
+#
+# APK signing: add the repository secrets ANDROID_KEYSTORE_BASE64 (base64 of the .keystore file) and
+# ANDROID_KEYSTORE_PASS. Without them the APK is signed with a throwaway debug key, and a later APK signed
+# with a different key can't be installed over it (Android asks you to uninstall first).
 name: Release
 
 on:
@@ -8,6 +14,11 @@ on:
     branches: [main]
     paths: ["src/**", ".github/workflows/release.yml"]
   workflow_dispatch:
+    inputs:
+      android_only:
+        description: "Only rebuild the Android APK and replace it in the existing release"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -24,26 +35,67 @@ jobs:
           v=$(grep -oP '(?<=<Version>)[^<]+' src/HomelabDesk/HomelabDesk.csproj)
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "short=$(echo "$v" | sed -E 's/\.0$//')" >> "$GITHUB_OUTPUT"
+          IFS=. read -r a b c <<< "$v"
+          echo "code=$((a * 10000 + b * 100 + ${c:-0}))" >> "$GITHUB_OUTPUT"
           if gh release view "v$v" >/dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
+          if [ "${{ inputs.android_only }}" = "true" ]; then echo "android=true" >> "$GITHUB_OUTPUT"; echo "full=false" >> "$GITHUB_OUTPUT";
+          elif gh release view "v$v" >/dev/null 2>&1; then echo "android=false" >> "$GITHUB_OUTPUT"; echo "full=false" >> "$GITHUB_OUTPUT";
+          else echo "android=true" >> "$GITHUB_OUTPUT"; echo "full=true" >> "$GITHUB_OUTPUT"; fi
         env:
           GH_TOKEN: ${{ github.token }}
 
       - uses: actions/setup-dotnet@v4
-        if: steps.ver.outputs.exists == 'false'
+        if: steps.ver.outputs.android == 'true' || steps.ver.outputs.full == 'true'
         with:
           dotnet-version: "8.0.x"
 
       - name: Build Windows exe
-        if: steps.ver.outputs.exists == 'false'
+        if: steps.ver.outputs.full == 'true'
         run: |
           dotnet publish src/HomelabDesk -c Release -r win-x64 --self-contained true \
             -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/win-x64
           cd publish/win-x64 && zip -9 "../../HomelabDesk-v${{ steps.ver.outputs.short }}-win-x64.zip" HomelabDesk.exe
 
-      - name: Create release
-        if: steps.ver.outputs.exists == 'false'
+      - uses: actions/setup-java@v4
+        if: steps.ver.outputs.android == 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build Android APK
+        if: steps.ver.outputs.android == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
         run: |
-          gh release create "v${{ steps.ver.outputs.version }}" "HomelabDesk-v${{ steps.ver.outputs.short }}-win-x64.zip" \
+          dotnet workload install android
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
+          signing=()
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            signing=(-p:ANDROID_KEYSTORE="$RUNNER_TEMP/release.keystore" -p:ANDROID_KEY_ALIAS=homelabdesk)
+            echo "Signing with the release key."
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set: the APK is signed with a throwaway debug key."
+          fi
+          dotnet publish src/HomelabDesk.Android -c Release \
+            -p:ApplicationDisplayVersion=${{ steps.ver.outputs.version }} -p:ApplicationVersion=${{ steps.ver.outputs.code }} \
+            -p:AndroidSdkDirectory="$sdk" -p:JavaSdkDirectory="$JAVA_HOME" "${signing[@]}"
+          apk=$(find src/HomelabDesk.Android/bin/Release -path '*publish*' -name '*-Signed.apk' | head -1)
+          cp "$apk" "HomelabDesk-v${{ steps.ver.outputs.short }}-android.apk"
+
+      - name: Create release
+        if: steps.ver.outputs.full == 'true'
+        run: |
+          gh release create "v${{ steps.ver.outputs.version }}" \
+            "HomelabDesk-v${{ steps.ver.outputs.short }}-win-x64.zip" "HomelabDesk-v${{ steps.ver.outputs.short }}-android.apk" \
             --target "${{ github.sha }}" --title "Homelab Desk v${{ steps.ver.outputs.short }}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Replace the APK in the existing release
+        if: steps.ver.outputs.android == 'true' && steps.ver.outputs.full == 'false'
+        run: gh release upload "v${{ steps.ver.outputs.version }}" "HomelabDesk-v${{ steps.ver.outputs.short }}-android.apk" --clobber
         env:
           GH_TOKEN: ${{ github.token }}

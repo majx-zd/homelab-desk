@@ -1,0 +1,37 @@
+# Checks that pull requests still build: the desktop app (Windows exe) and the Android APK.
+# The APK is kept as a workflow artifact for a few days so a PR can be tried on a phone.
+name: Build
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build Windows exe
+        run: dotnet publish src/HomelabDesk -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish/win-x64
+
+      - name: Build Android APK
+        run: |
+          dotnet workload install android
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
+          dotnet publish src/HomelabDesk.Android -c Release -p:AndroidSdkDirectory="$sdk" -p:JavaSdkDirectory="$JAVA_HOME"
+          mkdir -p publish/android && cp "$(find src/HomelabDesk.Android/bin/Release -path '*publish*' -name '*-Signed.apk' | head -1)" publish/android/HomelabDesk-android.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HomelabDesk-android
+          path: publish/android/HomelabDesk-android.apk
+          retention-days: 7

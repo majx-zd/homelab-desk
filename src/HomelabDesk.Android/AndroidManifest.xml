@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" android:installLocation="auto">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <!-- Homelab services are often plain http:// on the LAN or Tailscale (Jellyfin, exporters, MikroTik www) -->
+  <application android:label="Homelab Desk" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
+               android:usesCleartextTraffic="true" android:allowBackup="false">
+    <!-- hands .rdp files to the Remote Desktop app -->
+    <provider android:name="androidx.core.content.FileProvider" android:authorities="io.homelabdesk.app.files"
+              android:exported="false" android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+    </provider>
+  </application>
+</manifest>

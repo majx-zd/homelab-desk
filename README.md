@@ -1,6 +1,6 @@
 # Homelab Desk
 
-A native desktop dashboard for your **homelab and Proxmox VE**, built with .NET 8 and Avalonia (WPF-style XAML + MVVM).
+A native desktop dashboard for your **homelab and Proxmox VE**, built with .NET 8 and Avalonia (WPF-style XAML + MVVM). Runs on Windows and, since 1.8, on **Android phones** too.
 It shows your Proxmox cluster, NAS, router, Tailscale tailnet, servers and services at a glance, with a built-in VNC console, SSH and Remote Desktop.
 
 *Formerly "Proxmox Desk". Settings from the old version are picked up automatically on first start.*
@@ -55,9 +55,27 @@ It shows your Proxmox cluster, NAS, router, Tailscale tailnet, servers and servi
 - **Login.** Use username + password (with TOTP 2FA) or an **API token**. Saved connection profiles keep secrets encrypted with DPAPI on Windows.
 - **Self-signed certificates.** The first time you connect you see the server's SHA-256 fingerprint and can trust it. It's pinned per profile, and the app never blindly accepts any certificate.
 
+## Android
+
+The Android app (`HomelabDesk-vX.Y-android.apk` on the releases page, Android 8 or newer, 64-bit ARM) uses the same code with a phone layout:
+
+- **Homelab**: one tile per service in a single column. Tap a tile for its details, tap the status badge for the live status page.
+- **Proxmox**: the Datacenter → node → guest tree. Tap a VM, container or node for its page: power buttons, *More* (reboot, stop, SSH, clone, migrate, backup, hardware, delete), and the same tabs as on the desktop (Summary, Console, Snapshots, Config, Backups, Firewall, HA, Replication, Ceph).
+- **Tasks**: recent cluster tasks; tap one for its log.
+- **Console with touch**: tap = click, long press = right click, drag = drag with the left button, two-finger swipe = scroll wheel, pinch = zoom and pan. The key bar under the console opens the phone keyboard (⌨) and has Esc, Tab, sticky Ctrl and Alt, arrows, Home/End, PgUp/PgDn and F1–F12. *Keys* sends Ctrl+Alt+Del and other combos; *Full screen* hides the system bars and follows the phone's rotation. Container and node shells open the text terminal: tap for the keyboard, drag to scroll, long-press to copy or paste.
+- **Remote Desktop** opens Microsoft's *Windows App* / Remote Desktop app (or any app that opens `.rdp` files, like aFreeRDP) with the host and user filled in; type the password there. **SSH** opens your SSH app (Termius, JuiceSSH, ConnectBot…) through an `ssh://` link.
+- **Your settings from Windows**: in the Windows app choose *Export for phone…*, copy the file to the phone, and use *Import settings file…* on the phone's login page (or ⋮ › *Import settings*). Proxmox logins and every homelab tile come along. Saved passwords are encrypted again with a key in the Android keystore; delete the export file afterwards, because it has them in plain text.
+- Devices are reached the same way as from the PC, so have the **Tailscale app** connected on the phone.
+
+What's different on the phone: *Windows server (user + password)* tiles can't be read (WMI only works from Windows), so use windows_exporter with the *Windows / Linux server* type. The Tailscale tile reads the Tailscale API (add an API access token), because apps can't read the Tailscale app's live state, so direct/relayed isn't shown and *Ping* uses a normal ICMP ping instead of `tailscale ping`. Homelab tiles are shown in one column instead of the free layout.
+
+To try the phone layout on a PC: `dotnet run --project src/HomelabDesk -- --phone`.
+
 ## Run it
 
 **Windows:** download `HomelabDesk.exe` (self-contained, no .NET install needed) and run it.
+
+**Android:** download the `.apk` from the releases page on the phone, open it and allow installing from your browser or file manager.
 
 **From source** (Windows, Linux or macOS, needs the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)):
 
@@ -74,6 +92,14 @@ dotnet publish src/HomelabDesk -c Release -r win-x64 --self-contained true \
 
 Visual Studio 2022 / Rider: open `HomelabDesk.sln` and press F5.
 
+**Build the Android APK** (needs the Android workload and an Android SDK with platform 34, plus a JDK 17):
+
+```bash
+dotnet workload install android
+dotnet publish src/HomelabDesk.Android -c Release -p:AndroidSdkDirectory=$ANDROID_HOME
+# -> src/HomelabDesk.Android/bin/Release/net8.0-android/publish/io.homelabdesk.app-Signed.apk
+```
+
 ## Logging in
 
 | Method | What to enter |
@@ -89,15 +115,18 @@ If the console fails with an API token on an older PVE version, use username + p
 ## Project layout
 
 ```
-src/HomelabDesk/
+src/HomelabDesk/          Desktop app: Program.cs (the exe; --phone shows the phone layout)
+src/HomelabDesk.Android/  Android app: MainActivity, AndroidPlatform (RDP/SSH intents, keystore, full screen)
+src/HomelabDesk.Core/     Everything shared:
   Api/            ProxmoxClient (REST, auth, cert pinning) + models
   Vnc/            RfbClient (RFB 3.8: Raw, CopyRect, Tight, ZRLE), DES for VNC auth, WebSocket stream, X11 keysyms
   Terminal/       VtScreen (xterm emulator), TermSession (termproxy), TerminalView
-  Controls/       VncView (framebuffer + input), SparkChart (live graphs)
+  Controls/       VncView (framebuffer + mouse/touch input), TouchKeyBar (phone keys), SparkChart (live graphs)
   ViewModels/     MainViewModel, ResourceViewModel, LoginViewModel (CommunityToolkit.Mvvm)
-  Views/          MainWindow, LoginWindow, Dialogs
-  Services/       Connection profiles / settings (%APPDATA%\HomelabDesk\settings.json)
+  Views/          MainWindow (desktop), PhoneView (Android), LoginView, StatusView, Dialogs, Modal (window or phone sheet)
+  Services/       Connection profiles / settings (%APPDATA%\HomelabDesk\settings.json), Platform hooks, SettingsTransfer
 tools/mock-pve/   Fake Proxmox API + VNC server for development
+tools/touch-test/ Checks the console's touch gestures against a fake VNC server
 ```
 
 ## Developing without a Proxmox server
@@ -120,4 +149,6 @@ Log in with `root` / `secret` (realm `pam`), or the token `root@pam!desk` / `111
 
 ## Releases
 
-Every time the `<Version>` in `src/HomelabDesk/HomelabDesk.csproj` changes on `main`, the *Release* GitHub Action builds `HomelabDesk.exe` and publishes it as a release (tag `vX.Y.Z`) with the Windows zip attached.
+Every time the `<Version>` in `src/HomelabDesk/HomelabDesk.csproj` changes on `main`, the *Release* GitHub Action builds `HomelabDesk.exe` and the Android APK and publishes them as a release (tag `vX.Y.Z`) with the Windows zip and the APK attached.
+
+The APK is signed with the key in the repository secrets `ANDROID_KEYSTORE_BASE64` (the keystore file, base64) and `ANDROID_KEYSTORE_PASS` (key alias `homelabdesk`). Keep using the same key: Android only installs an update over the app if it is signed with the same key. Without the secrets the action signs with a throwaway debug key. After adding them, run the *Release* action by hand with *android_only* ticked to replace the APK in the current release.

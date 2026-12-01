@@ -7,6 +7,10 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{9B09E2AF-4CF
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HomelabDesk", "src\HomelabDesk\HomelabDesk.csproj", "{EB2C49D0-DD05-4F99-AD05-4B9E0077581F}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HomelabDesk.Core", "src\HomelabDesk.Core\HomelabDesk.Core.csproj", "{6C1E3B4A-8F2D-4E6B-9A51-2D7F0C3B1A01}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HomelabDesk.Android", "src\HomelabDesk.Android\HomelabDesk.Android.csproj", "{6C1E3B4A-8F2D-4E6B-9A51-2D7F0C3B1A02}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -20,8 +24,18 @@ Global
 		{EB2C49D0-DD05-4F99-AD05-4B9E0077581F}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{EB2C49D0-DD05-4F99-AD05-4B9E0077581F}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{EB2C49D0-DD05-4F99-AD05-4B9E0077581F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6C1E3B4A-8F2D-4E6B-9A51-2D7F0C3B1A01}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6C1E3B4A-8F2D-4E6B-9A51-2D7F0C3B1A01}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6C1E3B4A-8F2D-4E6B-9A51-2D7F0C3B1A01}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6C1E3B4A-8F2D-4E6B-9A51-2D7F0C3B1A01}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6C1E3B4A-8F2D-4E6B-9A51-2D7F0C3B1A02}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6C1E3B4A-8F2D-4E6B-9A51-2D7F0C3B1A02}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6C1E3B4A-8F2D-4E6B-9A51-2D7F0C3B1A02}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6C1E3B4A-8F2D-4E6B-9A51-2D7F0C3B1A02}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{EB2C49D0-DD05-4F99-AD05-4B9E0077581F} = {9B09E2AF-4CF6-4C02-8A98-83C23306E377}
+		{6C1E3B4A-8F2D-4E6B-9A51-2D7F0C3B1A01} = {9B09E2AF-4CF6-4C02-8A98-83C23306E377}
+		{6C1E3B4A-8F2D-4E6B-9A51-2D7F0C3B1A02} = {9B09E2AF-4CF6-4C02-8A98-83C23306E377}
 	EndGlobalSection
 EndGlobal
