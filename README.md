@@ -38,6 +38,15 @@ It shows your Proxmox cluster, NAS, router, Tailscale tailnet, servers and servi
   - Keyboard and mouse input, scale-to-fit or 1:1 view, and full screen (F11 to exit).
   - Ctrl+Alt+Del and other key combos, Ctrl+Alt+F1…F7.
   - *Type clipboard* sends your clipboard text as keystrokes, which is handy for passwords at a login prompt.
+  - Pick the encoding: *Auto* (Tight with JPEG, smallest over slow links), *Lossless* (ZRLE, sharp text) or *Raw* (fast LAN).
+- **Terminal with copy and paste.** Containers and node shells open a text terminal by default (Proxmox `termproxy`, like xterm.js in the web UI). Select text to copy, right-click or Ctrl+Shift+V to paste; mouse wheel and Shift+PageUp scroll back. Switch to *Graphical (VNC)* if you need it.
+- **Create guests.** *Create VM* (ISO, UEFI + TPM for Windows 11, VirtIO disk and NIC, guest agent) and *Create CT* (template, password or SSH key, DHCP or static IP, unprivileged, nesting) from the datacenter or a node.
+- **Clone, migrate, back up, restore, delete.** Clone a guest or a template (linked or full), migrate it to another node (live for running VMs), run a backup now, restore any backup to a new or existing ID, and delete a guest with its disks. The *Backups* tab lists a guest's backups.
+- **Edit hardware.** Name, cores, sockets, CPU type, memory and ballooning, swap, start at boot, guest agent, CD/DVD ISO, network bridge, grow disks and add a disk or mount point.
+- **Firewall.** Datacenter, node and guest firewall: turn it on or off, default policies, and add, edit, enable, reorder and delete rules (macros and security groups included).
+- **HA.** Quorum and manager status, HA resources with their state, add/edit/remove them, set started or stopped and move a guest to another node.
+- **Replication.** Jobs with last/next sync and errors; add, edit, run now, view the log and delete.
+- **Ceph.** Health and warnings, usage and IO, OSDs (mark in/out), pools, monitors and the *noout* maintenance flag.
 - **Recent cluster tasks.** Shows the 50 most recent tasks with status. Double-click a task to see its log.
 - **Login.** Use username + password (with TOTP 2FA) or an **API token**. Saved connection profiles keep secrets encrypted with DPAPI on Windows.
 - **Self-signed certificates.** The first time you connect you see the server's SHA-256 fingerprint and can trust it. It's pinned per profile, and the app never blindly accepts any certificate.
@@ -78,7 +87,8 @@ If the console fails with an API token on an older PVE version, use username + p
 ```
 src/HomelabDesk/
   Api/            ProxmoxClient (REST, auth, cert pinning) + models
-  Vnc/            RfbClient (RFB 3.8), DES for VNC auth, WebSocket stream, X11 keysyms
+  Vnc/            RfbClient (RFB 3.8: Raw, CopyRect, Tight, ZRLE), DES for VNC auth, WebSocket stream, X11 keysyms
+  Terminal/       VtScreen (xterm emulator), TermSession (termproxy), TerminalView
   Controls/       VncView (framebuffer + input), SparkChart (live graphs)
   ViewModels/     MainViewModel, ResourceViewModel, LoginViewModel (CommunityToolkit.Mvvm)
   Views/          MainWindow, LoginWindow, Dialogs
@@ -88,7 +98,7 @@ tools/mock-pve/   Fake Proxmox API + VNC server for development
 
 ## Developing without a Proxmox server
 
-`tools/mock-pve/mock_pve.py` emulates the API endpoints the app uses, with 2 nodes, 6 guests and storage. It also runs a small VNC server that draws a test pattern and echoes clicks and keys:
+`tools/mock-pve/mock_pve.py` emulates the API endpoints the app uses, with 2 nodes, 6 guests and storage. It also runs a small VNC server that draws a test pattern in whichever encoding the app asks for (Raw, ZRLE or Tight), a fake termproxy shell, and in-memory firewall, HA, replication and Ceph data:
 
 ```bash
 pip install aiohttp pycryptodome
@@ -101,10 +111,8 @@ Log in with `root` / `secret` (realm `pam`), or the token `root@pam!desk` / `111
 
 ## Not done yet / ideas
 
-- Create, clone, migrate, backup and restore guests; edit hardware.
-- Faster VNC encodings (Tight/ZRLE). Raw + CopyRect is fine on a LAN but heavy over slow links.
-- The LXC console uses Proxmox's VNC terminal. An xterm.js-style `termproxy` view would add copy and paste.
-- Firewall, Ceph, HA and replication views.
+- SDN, storage management and user/permission editing.
+- Ceph install and OSD/pool creation (use the web UI for now).
 
 ## Releases
 

@@ -212,6 +212,14 @@ public partial class MainWindow : Window
         menu.Open(b);
     }
 
+    private async void OnTerminalCopy(object? sender, RoutedEventArgs e) { await Term.CopyAsync(); Term.Focus(); }
+    private async void OnTerminalPaste(object? sender, RoutedEventArgs e) { await Term.PasteAsync(); Term.Focus(); }
+
+    private void OnFirewallRuleDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (sender is Control { DataContext: Api.FirewallRule r } && _vm is not null) _vm.Cluster.EditRuleCommand.Execute(r);
+    }
+
     private void EndDrag(IPointer? pointer)
     {
         if (_dragTile is null) return;

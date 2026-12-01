@@ -130,6 +130,12 @@ public sealed class Dialogs : IDialogs
 
     public void ShowStatusWindow(ServiceTileViewModel tile) => StatusWindow.ShowFor(_owner, tile);
 
+    public Task<GuestOperation?> GuestFormAsync(GuestForm kind, Api.ProxmoxClient api, GuestFormContext ctx)
+        => GuestDialogs.ShowAsync(_owner, kind, api, ctx);
+
+    public Task<Dictionary<string, string>?> ClusterFormAsync(ClusterForm kind, ClusterFormContext ctx)
+        => ClusterDialogs.ShowAsync(_owner, kind, ctx);
+
     public async Task<string?> GetClipboardTextAsync()
         => _owner.Clipboard is { } cb ? await cb.TryGetTextAsync() : null;
 

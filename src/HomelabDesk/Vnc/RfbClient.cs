@@ -5,12 +5,20 @@ using System.Text;
 namespace ProxmoxDesk.Vnc;
 
 /// <summary>
-/// Small RFB 3.8 (VNC) client: VNC/None auth, 32-bit BGRX true colour, Raw + CopyRect + DesktopSize encodings.
+/// Small RFB 3.8 (VNC) client: VNC/None auth, 32-bit BGRX true colour; Tight (with JPEG), ZRLE, Raw, CopyRect and DesktopSize encodings.
 /// Works over any Stream; for Proxmox it runs over the vncwebsocket.
 /// </summary>
 public sealed class RfbClient : IAsyncDisposable
 {
-    private const int EncRaw = 0, EncCopyRect = 1, EncDesktopSize = -223, EncCursorPseudo = -239;
+    private const int EncRaw = 0, EncCopyRect = 1, EncTight = 7, EncZrle = 16, EncDesktopSize = -223, EncCursorPseudo = -239;
+    private const int EncJpegQuality6 = -32 + 6, EncCompressLevel6 = -256 + 6;
+
+    private readonly ZlibFeed _zrle = new();
+    private readonly ZlibFeed[] _tight = { new(), new(), new(), new() };
+
+    /// <summary>Bytes received from the server since connecting (for the status line).</summary>
+    public long BytesReceived { get; private set; }
+    public RfbEncodingMode Mode { get; private set; }
 
     private readonly Stream _stream;
     private readonly CancellationTokenSource _cts = new();
@@ -36,8 +44,11 @@ public sealed class RfbClient : IAsyncDisposable
     private RfbClient(Stream stream) => _stream = stream;
 
     public static async Task<RfbClient> ConnectAsync(Stream stream, string? password, CancellationToken ct = default)
+        => await ConnectAsync(stream, password, RfbEncodingMode.Auto, ct);
+
+    public static async Task<RfbClient> ConnectAsync(Stream stream, string? password, RfbEncodingMode mode, CancellationToken ct = default)
     {
-        var c = new RfbClient(stream);
+        var c = new RfbClient(stream) { Mode = mode };
         await c.HandshakeAsync(password, ct);
         return c;
     }
@@ -103,7 +114,12 @@ public sealed class RfbClient : IAsyncDisposable
         pf[14] = 16; pf[15] = 8; pf[16] = 0;
         await Write(pf, ct);
 
-        int[] encodings = { EncCopyRect, EncRaw, EncDesktopSize };
+        int[] encodings = Mode switch
+        {
+            RfbEncodingMode.Auto => new[] { EncTight, EncZrle, EncCopyRect, EncRaw, EncDesktopSize, EncJpegQuality6, EncCompressLevel6 },
+            RfbEncodingMode.Lossless => new[] { EncZrle, EncCopyRect, EncRaw, EncDesktopSize },
+            _ => new[] { EncCopyRect, EncRaw, EncDesktopSize },
+        };
         var se = new byte[4 + 4 * encodings.Length];
         se[0] = 2;
         BinaryPrimitives.WriteUInt16BigEndian(se.AsSpan(2), (ushort)encodings.Length);
@@ -169,6 +185,7 @@ public sealed class RfbClient : IAsyncDisposable
                     try
                     {
                         await _stream.ReadExactlyAsync(buf.AsMemory(0, size), ct);
+                        BytesReceived += size;
                         lock (FramebufferLock)
                         {
                             for (int row = 0; row < h; row++)
@@ -196,6 +213,16 @@ public sealed class RfbClient : IAsyncDisposable
                     }
                     break;
                 }
+                case EncZrle:
+                {
+                    var len = (int)await ReadU32(ct);
+                    _zrle.Add(await ReadBytes(len, ct));
+                    lock (FramebufferLock) DecodeZrle(x, y, w, h);
+                    break;
+                }
+                case EncTight:
+                    await DecodeTight(x, y, w, h, ct);
+                    break;
                 case EncDesktopSize:
                     lock (FramebufferLock)
                     {
@@ -214,6 +241,206 @@ public sealed class RfbClient : IAsyncDisposable
         }
         FramebufferUpdated?.Invoke();
         await RequestUpdate(true);
+    }
+
+    // ------------------------------------------------------------ ZRLE
+
+    /// <summary>CPIXEL for 32bpp depth 24 little endian is 3 bytes in memory order: B, G, R.</summary>
+    private void Put(int px, int py, byte b, byte g, byte r)
+    {
+        if ((uint)px >= (uint)Width || (uint)py >= (uint)Height) return;
+        var o = (py * Width + px) * 4;
+        Framebuffer[o] = b; Framebuffer[o + 1] = g; Framebuffer[o + 2] = r; Framebuffer[o + 3] = 255;
+    }
+
+    private void FillRect(int x, int y, int w, int h, byte b, byte g, byte r)
+    {
+        for (int j = 0; j < h; j++)
+            for (int i = 0; i < w; i++) Put(x + i, y + j, b, g, r);
+    }
+
+    private void DecodeZrle(int x, int y, int w, int h)
+    {
+        var z = _zrle;
+        Span<byte> pal = stackalloc byte[128 * 3];
+        for (int ty = y; ty < y + h; ty += 64)
+        {
+            var th = Math.Min(64, y + h - ty);
+            for (int tx = x; tx < x + w; tx += 64)
+            {
+                var tw = Math.Min(64, x + w - tx);
+                int sub = z.ReadByte();
+                if (sub == 0)
+                {
+                    var raw = z.Read(tw * th * 3);
+                    for (int j = 0, k = 0; j < th; j++)
+                        for (int i = 0; i < tw; i++, k += 3) Put(tx + i, ty + j, raw[k], raw[k + 1], raw[k + 2]);
+                }
+                else if (sub == 1)
+                {
+                    var c = z.Read(3);
+                    FillRect(tx, ty, tw, th, c[0], c[1], c[2]);
+                }
+                else if (sub <= 16)
+                {
+                    z.Read(pal[..(sub * 3)]);
+                    int bits = sub == 2 ? 1 : sub <= 4 ? 2 : 4;
+                    int rowBytes = (tw * bits + 7) / 8;
+                    var data = z.Read(rowBytes * th);
+                    for (int j = 0; j < th; j++)
+                        for (int i = 0; i < tw; i++)
+                        {
+                            int bit = i * bits;
+                            int v = (data[j * rowBytes + bit / 8] >> (8 - bits - bit % 8)) & ((1 << bits) - 1);
+                            Put(tx + i, ty + j, pal[v * 3], pal[v * 3 + 1], pal[v * 3 + 2]);
+                        }
+                }
+                else if (sub == 128 || sub >= 130)
+                {
+                    int palSize = sub - 128;
+                    if (palSize > 0) z.Read(pal[..(palSize * 3)]);
+                    int n = 0, total = tw * th;
+                    while (n < total)
+                    {
+                        byte cb, cg, cr; int run = 1;
+                        if (palSize == 0)
+                        {
+                            cb = z.ReadByte(); cg = z.ReadByte(); cr = z.ReadByte();
+                            run = RunLength(z);
+                        }
+                        else
+                        {
+                            int idx = z.ReadByte();
+                            if ((idx & 128) != 0) run = RunLength(z);
+                            idx &= 127;
+                            cb = pal[idx * 3]; cg = pal[idx * 3 + 1]; cr = pal[idx * 3 + 2];
+                        }
+                        for (int k = 0; k < run && n < total; k++, n++) Put(tx + n % tw, ty + n / tw, cb, cg, cr);
+                    }
+                }
+                else throw new InvalidDataException($"Bad ZRLE subencoding {sub}.");
+            }
+        }
+    }
+
+    private static int RunLength(ZlibFeed z)
+    {
+        int len = 1, b;
+        do { b = z.ReadByte(); len += b; } while (b == 255);
+        return len;
+    }
+
+    // ------------------------------------------------------------ Tight
+
+    private async Task<int> ReadCompactLength(CancellationToken ct)
+    {
+        int b = await ReadU8(ct), len = b & 0x7F;
+        if ((b & 0x80) != 0)
+        {
+            b = await ReadU8(ct); len |= (b & 0x7F) << 7;
+            if ((b & 0x80) != 0) { b = await ReadU8(ct); len |= b << 14; }
+        }
+        return len;
+    }
+
+    private async Task DecodeTight(int x, int y, int w, int h, CancellationToken ct)
+    {
+        int cc = await ReadU8(ct);
+        for (int i = 0; i < 4; i++) if ((cc & (1 << i)) != 0) _tight[i].Reset();
+        int comp = cc >> 4;
+        if (comp == 8)
+        {
+            var c = await ReadBytes(3, ct);   // TPIXEL: R, G, B
+            lock (FramebufferLock) FillRect(x, y, w, h, c[2], c[1], c[0]);
+            return;
+        }
+        if (comp == 9)
+        {
+            var jpeg = await ReadBytes(await ReadCompactLength(ct), ct);
+            DrawJpeg(x, y, w, h, jpeg);
+            return;
+        }
+        if (comp > 9) throw new InvalidDataException($"Unsupported Tight compression {comp}.");
+
+        int stream = comp & 3, filter = (comp & 4) != 0 ? await ReadU8(ct) : 0;
+        byte[]? palette = null;
+        int dataSize;
+        if (filter == 1)
+        {
+            int n = await ReadU8(ct) + 1;
+            palette = await ReadBytes(n * 3, ct);
+            dataSize = (n == 2 ? (w + 7) / 8 : w) * h;
+        }
+        else dataSize = w * h * 3;
+
+        byte[] data;
+        if (dataSize < 12) data = await ReadBytes(dataSize, ct);
+        else
+        {
+            var compressed = await ReadBytes(await ReadCompactLength(ct), ct);
+            _tight[stream].Add(compressed);
+            data = _tight[stream].Read(dataSize);
+        }
+
+        lock (FramebufferLock)
+        {
+            if (palette is not null)
+            {
+                int n = palette.Length / 3;
+                for (int j = 0; j < h; j++)
+                    for (int i = 0; i < w; i++)
+                    {
+                        int idx = n == 2 ? (data[j * ((w + 7) / 8) + i / 8] >> (7 - i % 8)) & 1 : data[j * w + i];
+                        if (idx >= n) idx = 0;
+                        Put(x + i, y + j, palette[idx * 3 + 2], palette[idx * 3 + 1], palette[idx * 3]);
+                    }
+            }
+            else if (filter == 2)
+            {
+                // gradient: each component predicted from left + above - above-left
+                var prev = new int[w * 3];
+                var cur = new int[w * 3];
+                for (int j = 0; j < h; j++)
+                {
+                    for (int i = 0; i < w; i++)
+                        for (int c = 0; c < 3; c++)
+                        {
+                            int left = i > 0 ? cur[(i - 1) * 3 + c] : 0;
+                            int up = prev[i * 3 + c];
+                            int upLeft = i > 0 ? prev[(i - 1) * 3 + c] : 0;
+                            int p = Math.Clamp(left + up - upLeft, 0, 255);
+                            cur[i * 3 + c] = (p + data[(j * w + i) * 3 + c]) & 0xFF;
+                        }
+                    for (int i = 0; i < w; i++) Put(x + i, y + j, (byte)cur[i * 3 + 2], (byte)cur[i * 3 + 1], (byte)cur[i * 3]);
+                    (prev, cur) = (cur, prev);
+                }
+            }
+            else
+            {
+                for (int j = 0, k = 0; j < h; j++)
+                    for (int i = 0; i < w; i++, k += 3) Put(x + i, y + j, data[k + 2], data[k + 1], data[k]);
+            }
+        }
+    }
+
+    private void DrawJpeg(int x, int y, int w, int h, byte[] jpeg)
+    {
+        using var bmp = SkiaSharp.SKBitmap.Decode(jpeg);
+        if (bmp is null) return;
+        using var bgra = bmp.ColorType == SkiaSharp.SKColorType.Bgra8888 ? null : bmp.Copy(SkiaSharp.SKColorType.Bgra8888);
+        var src = bgra ?? bmp;
+        var px = src.GetPixelSpan();
+        int cw = Math.Min(w, src.Width), ch = Math.Min(h, src.Height);
+        lock (FramebufferLock)
+        {
+            for (int j = 0; j < ch; j++)
+            {
+                if (y + j >= Height) break;
+                var n = Math.Min(cw, Width - x);
+                if (n <= 0) break;
+                px.Slice(j * src.RowBytes, n * 4).CopyTo(Framebuffer.AsSpan(((y + j) * Width + x) * 4));
+            }
+        }
     }
 
     private Task RequestUpdate(bool incremental)
@@ -298,6 +525,7 @@ public sealed class RfbClient : IAsyncDisposable
     {
         var b = new byte[n];
         if (n > 0) await _stream.ReadExactlyAsync(b, ct);
+        BytesReceived += n;
         return b;
     }
 

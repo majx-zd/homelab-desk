@@ -11,7 +11,7 @@ Fake Proxmox VE API server for developing/testing Proxmox Desk without a real cl
 Implements the subset of the API the app uses, plus a small VNC (RFB 3.8) server on the
 vncwebsocket endpoint that draws a test pattern and echoes mouse clicks / typed keys.
 """
-import asyncio, json, os, random, ssl, struct, subprocess, time, urllib.parse
+import asyncio, json, os, random, re, ssl, struct, subprocess, time, urllib.parse
 from aiohttp import web, WSMsgType
 from Crypto.Cipher import DES
 
@@ -162,15 +162,27 @@ async def node_action(request):
 
 
 async def config(request):
-    vid = int(request.match_info["vmid"]); g = guests[vid]
+    vid = int(request.match_info["vmid"])
+    return ok(dict(guest_config(vid), digest="d%d" % len(str(guest_config(vid)))))
+
+
+def guest_config(vid):
+    g = guests[vid]
+    if "config" not in g:
+        g["config"] = default_config(vid)
+    return g["config"]
+
+
+def default_config(vid):
+    g = guests[vid]
     if g["type"] == "lxc":
-        return ok(dict(hostname=g["name"], cores=g["maxcpu"], memory=g["maxmem"] // 2**20, swap=512, ostype="debian",
+        return (dict(hostname=g["name"], cores=g["maxcpu"], memory=g["maxmem"] // 2**20, swap=512, ostype="debian",
                        rootfs="local-lvm:vm-%d-disk-0,size=8G" % vid, net0="name=eth0,bridge=vmbr0,ip=dhcp,type=veth",
-                       arch="amd64", unprivileged=1, digest="x"))
-    return ok(dict(name=g["name"], cores=g["maxcpu"], sockets=1, memory=g["maxmem"] // 2**20, ostype="l26", bios="ovmf",
+                       arch="amd64", unprivileged=1))
+    return (dict(name=g["name"], cores=g["maxcpu"], sockets=1, memory=g["maxmem"] // 2**20, ostype="l26", bios="ovmf",
                    machine="q35", scsihw="virtio-scsi-single", scsi0="local-lvm:vm-%d-disk-0,iothread=1,size=64G" % vid,
-                   net0="virtio=BC:24:11:AA:BB:%02X,bridge=vmbr0,firewall=1" % (vid % 256), boot="order=scsi0;ide2",
-                   agent="1", onboot=1, digest="x"))
+                   net0="virtio=BC:24:11:AA:BB:%02X,bridge=vmbr0,firewall=1" % (vid % 256), boot="order=scsi0;ide2;net0",
+                   ide2="local:iso/debian-12.8.0-amd64-netinst.iso,media=cdrom,size=631M", agent="1", onboot=1))
 
 
 async def snap_list(request):
@@ -241,6 +253,8 @@ async def vncwebsocket(request):
         return web.Response(status=401, reason="bad vncticket")
     ws = web.WebSocketResponse(protocols=("binary",))
     await ws.prepare(request)
+    if request.query.get("port") == TERM_PORT:
+        return await fake_terminal(ws, vid, request.match_info["node"])
     rd = WsReader(ws)
     send = lambda b: ws.send_bytes(b)
     try:
@@ -257,42 +271,599 @@ async def vncwebsocket(request):
         name = (f"VM {vid} ({guests[vid]['name']})" if vid else f"root@{request.match_info['node']} shell").encode()
         pf = struct.pack(">BBBBHHHBBB3x", 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
         await send(struct.pack(">HH", W, H) + pf + struct.pack(">I", len(name)) + name)
-        first = True; frame = 0; typed = []
+        first = True; frame = 0; typed = []; enc = Encoder([])
         while True:
             t = (await rd.read(1))[0]
             if t == 0: await rd.read(19)
             elif t == 2:
-                n = struct.unpack(">xH", await rd.read(3))[0]; await rd.read(4 * n)
+                n = struct.unpack(">xH", await rd.read(3))[0]
+                enc = Encoder(list(struct.unpack(">%di" % n, await rd.read(4 * n))))
+                print(f"[vnc {vid}] client encodings {enc.encodings} -> using {enc.name}", flush=True)
             elif t == 3:
                 inc, x, y, w, h = struct.unpack(">BHHHH", await rd.read(9))
                 if first:
-                    rects = [rect(0, 0, W, H, pixel(18, 22, 30))]
-                    colors = [pixel(255, 138, 30), pixel(79, 195, 247), pixel(129, 199, 132), pixel(255, 107, 107)]
-                    for i, c in enumerate(colors): rects.append(rect(80 + i * 220, 120, 180, 120, c))
-                    rects.append(rect(80, 300, 840, 4, pixel(255, 138, 30)))
+                    rects = [enc.solid(0, 0, W, H, (18, 22, 30))]
+                    colors = [(255, 138, 30), (79, 195, 247), (129, 199, 132), (255, 107, 107)]
+                    for i, c in enumerate(colors): rects.append(enc.solid(80 + i * 220, 120, 180, 120, c))
+                    rects.append(enc.solid(80, 300, 840, 4, (255, 138, 30)))
+                    rects.append(enc.image(80, 420, 840, 260, gradient))
+                    rects.append(enc.image(80, 700, 400, 40, stripes, kind="palette"))
+                    rects.append(enc.image(520, 700, 400, 40, gradient, kind="basic"))
                     await send(struct.pack(">BxH", 0, len(rects)) + b"".join(rects)); first = False
+                    enc.sent_first = True
                 else:
                     await asyncio.sleep(0.25); frame += 1
-                    bar = rect(80, 330, 840, 20, pixel(30, 34, 42))
-                    pos = rect(80 + (frame * 12) % 820, 330, 20, 20, pixel(255, 138, 30))
+                    bar = enc.solid(80, 330, 840, 20, (30, 34, 42))
+                    pos = enc.solid(80 + (frame * 12) % 820, 330, 20, 20, (255, 138, 30))
                     await send(struct.pack(">BxH", 0, 2) + bar + pos)
             elif t == 4:
                 down, key = struct.unpack(">Bxxi", await rd.read(7))
                 if down:
                     typed.append(key); print(f"[vnc {vid}] key 0x{key:x}", flush=True)
                     x = 80 + (len(typed) - 1) % 70 * 12; y = 400 + ((len(typed) - 1) // 70) * 16
-                    await send(struct.pack(">BxH", 0, 1) + rect(x, y, 8, 12, pixel(129, 199, 132)))
+                    await send(struct.pack(">BxH", 0, 1) + enc.solid(x, y, 8, 12, (129, 199, 132)))
             elif t == 5:
                 mask, x, y = struct.unpack(">BHH", await rd.read(5))
                 if mask & 1:
                     print(f"[vnc {vid}] click {x},{y}", flush=True)
                     x = min(x, W - 6); y = min(y, H - 6)
-                    await send(struct.pack(">BxH", 0, 1) + rect(x, y, 6, 6, pixel(255, 255, 255)))
+                    await send(struct.pack(">BxH", 0, 1) + enc.solid(x, y, 6, 6, (255, 255, 255)))
             elif t == 6:
                 n = struct.unpack(">xxxI", await rd.read(7))[0]; await rd.read(n)
     except (ConnectionError, AssertionError, ConnectionResetError):
         pass
     return ws
+
+
+# ---------------------------------------------------------------- RFB encoders (Raw, ZRLE, Tight)
+
+import io, zlib
+TERM_PORT = "5910"
+
+
+def gradient(x, y):
+    return (int(255 * x / 840) & 255, int(255 * y / 260) & 255, 160)
+
+
+def stripes(x, y):
+    return [(255, 107, 107), (79, 195, 247), (129, 199, 132), (255, 213, 79)][(x // 20) % 4]
+
+
+def compact_len(n):
+    out = bytearray([n & 0x7F])
+    if n > 0x7F:
+        out[0] |= 0x80; out.append((n >> 7) & 0x7F)
+        if n > 0x3FFF:
+            out[1] |= 0x80; out.append((n >> 14) & 0xFF)
+    return bytes(out)
+
+
+class Encoder:
+    def __init__(self, encodings):
+        self.encodings = encodings
+        self.enc = next((e for e in encodings if e in (7, 16, 0)), 0)
+        self.name = {7: "Tight", 16: "ZRLE", 0: "Raw"}[self.enc]
+        self.jpeg = any(-32 <= e <= -23 for e in encodings)
+        self.zrle = zlib.compressobj()
+        self.tight = [zlib.compressobj() for _ in range(4)]
+        self.sent_first = False
+
+    def head(self, x, y, w, h, enc=None):
+        return struct.pack(">HHHHi", x, y, w, h, self.enc if enc is None else enc)
+
+    def solid(self, x, y, w, h, c):
+        if self.enc == 7:
+            return self.head(x, y, w, h) + bytes([0x80]) + bytes(c)
+        if self.enc == 16:
+            return self.zrle_rect(x, y, w, h, lambda tx, ty, tw, th: bytes([1]) + bytes((c[2], c[1], c[0])))
+        return self.head(x, y, w, h) + pixel(*c) * (w * h)
+
+    def image(self, x, y, w, h, fn, kind="auto"):
+        px = [[fn(i, j) for i in range(w)] for j in range(h)]
+        if self.enc == 16:
+            def tile(tx, ty, tw, th):
+                return bytes([0]) + b"".join(bytes((px[j][i][2], px[j][i][1], px[j][i][0])) for j in range(ty, ty + th) for i in range(tx, tx + tw))
+            return self.zrle_rect(x, y, w, h, tile)
+        if self.enc == 7:
+            if kind == "auto" and self.jpeg:
+                from PIL import Image
+                img = Image.new("RGB", (w, h)); img.putdata([p for row in px for p in row])
+                b = io.BytesIO(); img.save(b, "JPEG", quality=80)
+                return self.head(x, y, w, h) + bytes([0x90]) + compact_len(len(b.getvalue())) + b.getvalue()
+            if kind == "palette":
+                pal = sorted({p for row in px for p in row}); idx = {p: i for i, p in enumerate(pal)}
+                data = bytes(idx[p] for row in px for p in row)
+                ctl = bytes([0x40 | (2 << 4), 1, len(pal) - 1]) + b"".join(bytes(p) for p in pal)
+                return self.head(x, y, w, h) + ctl + self.tight_data(2, data)
+            stream = 1
+            data = b"".join(bytes(p) for row in px for p in row)
+            return self.head(x, y, w, h) + bytes([0x40 | (stream << 4), 0]) + self.tight_data(stream, data)
+        return self.head(x, y, w, h) + b"".join(pixel(*p) for row in px for p in row)
+
+    def tight_data(self, stream, data):
+        if len(data) < 12: return data
+        z = self.tight[stream]
+        comp = z.compress(data) + z.flush(zlib.Z_SYNC_FLUSH)
+        return compact_len(len(comp)) + comp
+
+    def zrle_rect(self, x, y, w, h, tile):
+        raw = b"".join(tile(tx, ty, min(64, w - tx), min(64, h - ty)) for ty in range(0, h, 64) for tx in range(0, w, 64))
+        comp = self.zrle.compress(raw) + self.zrle.flush(zlib.Z_SYNC_FLUSH)
+        return self.head(x, y, w, h) + struct.pack(">I", len(comp)) + comp
+
+
+# ---------------------------------------------------------------- fake termproxy shell
+
+async def fake_terminal(ws, vid, node):
+    host = guests[vid]["name"] if vid else node
+    first = True; buf = b""; line = ""; cols, rows = 80, 24
+    prompt = f"\x1b[1;32mroot@{host}\x1b[0m:\x1b[1;34m~\x1b[0m# "
+
+    async def out(s): await ws.send_bytes(s.replace("\n", "\r\n").encode())
+
+    async def run(cmd):
+        c = cmd.strip()
+        if not c: return
+        if c == "ls": await out("\x1b[1;34mbin\x1b[0m  \x1b[1;34metc\x1b[0m  notes.txt  \x1b[1;32mbackup.sh\x1b[0m  \x1b[1;34mvar\x1b[0m\n")
+        elif c.startswith("uname"): await out(f"Linux {host} 6.8.12-5-pve #1 SMP PREEMPT_DYNAMIC x86_64 GNU/Linux\n")
+        elif c == "date": await out(time.strftime("%a %b %d %H:%M:%S UTC %Y\n", time.gmtime()))
+        elif c == "clear": await ws.send_bytes(b"\x1b[H\x1b[2J")
+        elif c == "size": await out(f"{cols}x{rows}\n")
+        elif c == "colors":
+            await out("".join(f"\x1b[{30 + i}m color{i} \x1b[0m" for i in range(8)) + "\n" +
+                      "".join(f"\x1b[48;5;{i}m  " for i in range(16, 52)) + "\x1b[0m\n" +
+                      "".join(f"\x1b[38;2;{i * 8};{255 - i * 8};128m#" for i in range(32)) + "\x1b[0m\n")
+        elif c == "seq": await out("\n".join(str(i) for i in range(1, 101)) + "\n")
+        elif c == "exit": await ws.close(); return
+        else: await out(f"-bash: {c.split()[0]}: command not found\n")
+
+    async for msg in ws:
+        if msg.type not in (WSMsgType.BINARY, WSMsgType.TEXT): break
+        data = msg.data if isinstance(msg.data, bytes) else msg.data.encode()
+        if first:
+            if not data.decode(errors="replace").strip().endswith(VNC_TICKET):
+                await ws.send_str("bad ticket"); await ws.close(); return ws
+            first = False
+            await ws.send_bytes(b"OK")
+            await out(f"Linux {host} 6.8.12-5-pve x86_64\n\nThis is the Homelab Desk mock terminal. Try: ls, uname -a, date, colors, seq, size, clear\n\n" + prompt)
+            continue
+        buf += data
+        while buf:
+            if buf[:1] == b"2": buf = buf[1:]; continue
+            if buf[:2] == b"1:":
+                parts = buf.split(b":", 3)
+                if len(parts) < 4: break
+                cols, rows = int(parts[1]), int(parts[2]); buf = parts[3]
+                print(f"[term {host}] resize {cols}x{rows}", flush=True); continue
+            if buf[:2] == b"0:":
+                parts = buf.split(b":", 2)
+                if len(parts) < 3: break
+                n = int(parts[1])
+                if len(parts[2]) < n: break
+                text, buf = parts[2][:n].decode(errors="replace"), parts[2][n:]
+                text = text.replace("\x1b[200~", "").replace("\x1b[201~", "")
+                for ch in text:
+                    if ch in "\r\n":
+                        await out("\n"); await run(line); line = ""
+                        if not ws.closed: await out(prompt)
+                    elif ch in "\x7f\b":
+                        if line: line = line[:-1]; await out("\b \b")
+                    elif ch == "\x03": line = ""; await out("^C\n" + prompt)
+                    elif ch >= " ": line += ch; await out(ch)
+                continue
+            buf = b""
+    return ws
+
+
+async def termproxy(request):
+    vid = int(request.match_info.get("vmid", 0))
+    node = request.match_info["node"]
+    return ok(dict(port=TERM_PORT, ticket=VNC_TICKET, user="root@pam", upid=add_task(node, "vncproxy", vid or "")))
+
+
+# ---------------------------------------------------------------- create / clone / migrate / backup / restore / hardware
+
+storages = {
+    "local": dict(type="dir", content="iso,vztmpl,backup", total=100 * 2**30, avail=60 * 2**30, shared=0),
+    "local-lvm": dict(type="lvmthin", content="images,rootdir", total=800 * 2**30, avail=490 * 2**30, shared=0),
+    "nas-backup": dict(type="nfs", content="backup", total=4000 * 2**30, avail=1100 * 2**30, shared=1),
+}
+content = {
+    "local": [
+        dict(volid="local:iso/debian-12.8.0-amd64-netinst.iso", content="iso", format="iso", size=661651456, ctime=int(time.time()) - 86400 * 40),
+        dict(volid="local:iso/Win11_24H2_English_x64.iso", content="iso", format="iso", size=5819484160, ctime=int(time.time()) - 86400 * 20),
+        dict(volid="local:iso/ubuntu-24.04.1-live-server-amd64.iso", content="iso", format="iso", size=2773874688, ctime=int(time.time()) - 86400 * 60),
+        dict(volid="local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst", content="vztmpl", format="tzst", size=126859264, ctime=int(time.time()) - 86400 * 30),
+        dict(volid="local:vztmpl/alpine-3.20-default_20240908_amd64.tar.xz", content="vztmpl", format="txz", size=3145728, ctime=int(time.time()) - 86400 * 30),
+    ],
+    "nas-backup": [
+        dict(volid="nas-backup:backup/vzdump-qemu-100-2026_11_28-02_00_03.vma.zst", content="backup", format="vma.zst", size=9 * 2**30,
+             ctime=int(time.time()) - 86400 * 3, vmid=100, subtype="qemu", notes="web01 nightly"),
+        dict(volid="nas-backup:backup/vzdump-qemu-100-2026_11_30-02_00_02.vma.zst", content="backup", format="vma.zst", size=9 * 2**30 + 2**28,
+             ctime=int(time.time()) - 86400, vmid=100, subtype="qemu", notes="web01 nightly", protected=1),
+        dict(volid="nas-backup:backup/vzdump-lxc-200-2026_11_30-02_10_11.tar.zst", content="backup", format="tar.zst", size=412 * 2**20,
+             ctime=int(time.time()) - 86000, vmid=200, subtype="lxc", notes="pihole nightly"),
+    ],
+}
+
+
+async def form_of(request):
+    return {k: v for k, v in (await request.post()).items()}
+
+
+async def nextid(_):
+    return ok(str(next(i for i in range(100, 100000) if i not in guests)))
+
+
+async def node_storage(request):
+    want = request.query.get("content")
+    return ok([dict(storage=s, active=1, enabled=1, used=d["total"] - d["avail"], **d) for s, d in storages.items()
+               if not want or want in d["content"].split(",")])
+
+
+async def storage_content(request):
+    s = request.match_info["storage"]; want = request.query.get("content"); vmid = request.query.get("vmid")
+    return ok([c for c in content.get(s, []) if (not want or c["content"] == want) and (not vmid or str(c.get("vmid")) == vmid)])
+
+
+async def storage_content_delete(request):
+    s = request.match_info["storage"]; volid = urllib.parse.unquote(request.match_info["volid"])
+    if any(c["volid"] == volid and c.get("protected") for c in content.get(s, [])):
+        return web.json_response({"data": None, "errors": {"volume": "backup is protected"}}, status=500, reason="backup is protected")
+    content[s] = [c for c in content.get(s, []) if c["volid"] != volid]
+    return ok(add_task(request.match_info["node"], "imgdel", ""))
+
+
+async def node_network(_):
+    return ok([dict(iface="vmbr0", type="bridge", active=1, cidr="192.0.2.10/24"), dict(iface="vmbr1", type="bridge", active=1, comments="lab VLAN")])
+
+
+def size_gb(spec):
+    m = spec.split(",")[0].split(":")[-1]
+    try: return int(float(m.rstrip("G")) * 2**30)
+    except ValueError: return 32 * 2**30
+
+
+async def create_guest(request):
+    node = request.match_info["node"]; typ = request.match_info["type"]; f = await form_of(request)
+    print(f"[create {typ}] {f}", flush=True)
+    vid = int(f["vmid"])
+    if vid in guests and f.get("force") != "1":
+        return web.json_response({"data": None}, status=500, reason=f"unable to create VM {vid} - already exists")
+    name = f.get("name") or f.get("hostname") or ("restored-%d" % vid if ("archive" in f or f.get("restore") == "1") else f"{typ}-{vid}")
+    disk = next((v for k, v in f.items() if k in ("scsi0", "virtio0", "sata0", "rootfs")), "local-lvm:32")
+    guests[vid] = dict(type=typ, node=node, name=name, status="stopped", maxcpu=int(f.get("cores", 1)) * int(f.get("sockets", 1)),
+                       maxmem=int(f.get("memory", 512)) * 2**20, maxdisk=size_gb(disk), netin=0, netout=0, started=time.time())
+    cfg = {k: v for k, v in f.items() if k not in ("vmid", "start", "force", "unique", "archive", "restore", "password", "ssh-public-keys", "ostemplate", "storage")}
+    n = 0
+    for k, v in list(cfg.items()):
+        if re.fullmatch(r"(scsi|virtio|sata|ide|efidisk|tpmstate|mp)\d+|rootfs", k) and re.match(r"^[\w-]+:\d+(,|$)", v):
+            st, rest = v.split(":", 1); sz, _, opts = rest.partition(",")
+            cfg[k] = f"{st}:vm-{vid}-disk-{n}" + ("," + opts if opts else "") + f",size={sz}G" if not k.startswith(("efidisk", "tpmstate")) else f"{st}:vm-{vid}-disk-{n}," + opts + ",size=4M"
+            n += 1
+    guests[vid]["config"] = cfg
+    if f.get("start") == "1": guests[vid]["status"] = "running"
+    restore = "archive" in f or f.get("restore") == "1"
+    return ok(add_task(node, ("qmrestore" if typ == "qemu" else "vzrestore") if restore else ("qmcreate" if typ == "qemu" else "vzcreate"), vid))
+
+
+async def clone_guest(request):
+    vid = int(request.match_info["vmid"]); f = await form_of(request); src = guests[vid]
+    print(f"[clone {vid}] {f}", flush=True)
+    new = int(f["newid"])
+    guests[new] = dict(src, name=f.get("name") or f.get("hostname") or f"copy-of-{src['name']}", status="stopped", node=f.get("target", src["node"]),
+                       netin=0, netout=0, template=0, started=time.time())
+    guests[new].pop("config", None)
+    return ok(add_task(src["node"], "qmclone" if src["type"] == "qemu" else "vzclone", vid))
+
+
+async def migrate_guest(request):
+    vid = int(request.match_info["vmid"]); f = await form_of(request); g = guests[vid]
+    print(f"[migrate {vid}] {f}", flush=True)
+    old = g["node"]; g["node"] = f["target"]
+    return ok(add_task(old, "qmigrate" if g["type"] == "qemu" else "vzmigrate", vid,
+                       log=[f"starting migration of {g['type'].upper()} {vid} to node '{f['target']}'", "migration finished successfully", "TASK OK"]))
+
+
+async def vzdump(request):
+    node = request.match_info["node"]; f = await form_of(request)
+    print(f"[vzdump] {f}", flush=True)
+    vid = int(f["vmid"]); g = guests[vid]; st = f.get("storage", "nas-backup")
+    stamp = time.strftime("%Y_%m_%d-%H_%M_%S", time.gmtime())
+    ext = {"zstd": ".zst", "gzip": ".gz", "lzo": ".lzo", "0": ""}.get(f.get("compress", "zstd"), ".zst")
+    volid = f"{st}:backup/vzdump-{g['type']}-{vid}-{stamp}.{'vma' if g['type'] == 'qemu' else 'tar'}{ext}"
+    notes = f.get("notes-template", "").replace("{{guestname}}", g["name"]).replace("{{vmid}}", str(vid))
+    content.setdefault(st, []).append(dict(volid=volid, content="backup", format="vma.zst", size=int(g["maxdisk"] * 0.15), ctime=int(time.time()),
+                                           vmid=vid, subtype=g["type"], notes=notes, protected=int(f.get("protected", 0))))
+    return ok(add_task(node, "vzdump", vid))
+
+
+async def set_config(request):
+    vid = int(request.match_info["vmid"]); f = await form_of(request); cfg = guest_config(vid); g = guests[vid]
+    print(f"[config {vid}] {f}", flush=True)
+    for k in f.get("delete", "").split(","):
+        if k: cfg.pop(k.strip(), None)
+    for k, v in f.items():
+        if k in ("delete", "digest"): continue
+        cfg[k] = v
+    if "name" in f: g["name"] = f["name"]
+    if "hostname" in f: g["name"] = f["hostname"]
+    if "cores" in f or "sockets" in f: g["maxcpu"] = int(cfg.get("cores", 1)) * int(cfg.get("sockets", 1))
+    if "memory" in f: g["maxmem"] = int(f["memory"]) * 2**20
+    return ok(None)
+
+
+async def resize(request):
+    vid = int(request.match_info["vmid"]); f = await form_of(request); cfg = guest_config(vid)
+    print(f"[resize {vid}] {f}", flush=True)
+    disk = f["disk"]; spec = cfg.get(disk, "")
+    parts = spec.split(","); cur = next((p for p in parts if p.startswith("size=")), "size=32G")
+    add = float(f["size"].lstrip("+").rstrip("G"))
+    new = f"size={int(float(cur[5:].rstrip('G')) + add)}G"
+    cfg[disk] = ",".join(new if p.startswith("size=") else p for p in parts)
+    guests[vid]["maxdisk"] += int(add * 2**30)
+    return ok(add_task(guests[vid]["node"], "resize", vid))
+
+
+async def delete_guest(request):
+    vid = int(request.match_info["vmid"]); g = guests.pop(vid)
+    print(f"[delete {vid}] {dict(request.query)}", flush=True)
+    return ok(add_task(g["node"], "qmdestroy" if g["type"] == "qemu" else "vzdestroy", vid))
+
+
+# ---------------------------------------------------------------- firewall
+
+fw_rules = {
+    "cluster": [dict(type="in", action="ACCEPT", macro="SSH", source="192.0.2.0/24", enable=1, comment="admin LAN"),
+                dict(type="in", action="ACCEPT", proto="tcp", dport="8006", enable=1, comment="web UI"),
+                dict(type="group", action="webservers", enable=0)],
+    "nodes/pve1/qemu/100": [dict(type="in", action="ACCEPT", macro="HTTPS", enable=1),
+                            dict(type="in", action="ACCEPT", macro="HTTP", enable=1, log="info"),
+                            dict(type="in", action="DROP", source="198.51.100.0/24", enable=1, comment="blocked range")],
+}
+fw_opts = {"cluster": dict(enable=1, policy_in="DROP", policy_out="ACCEPT")}
+
+
+def fw_scope(request):
+    t = request.match_info.get("tail", "")
+    return t.strip("/")
+
+
+def renumber(rules):
+    for i, r in enumerate(rules): r["pos"] = i
+    return rules
+
+
+async def fw_rules_get(request):
+    return ok(renumber(fw_rules.setdefault(fw_scope(request), [])))
+
+
+async def fw_rules_post(request):
+    rules = fw_rules.setdefault(fw_scope(request), []); f = await form_of(request)
+    print(f"[fw {fw_scope(request)}] add {f}", flush=True)
+    pos = int(f.pop("pos", 0)); rules.insert(min(pos, len(rules)), {k: (int(v) if k == "enable" else v) for k, v in f.items()})
+    renumber(rules); return ok(None)
+
+
+async def fw_rule_put(request):
+    rules = renumber(fw_rules.setdefault(fw_scope(request), [])); pos = int(request.match_info["pos"]); f = await form_of(request)
+    print(f"[fw {fw_scope(request)}] update {pos} {f}", flush=True)
+    r = rules[pos]
+    if "moveto" in f:
+        to = int(f["moveto"]); rules.pop(pos); rules.insert(to if to < pos else to - 1, r)
+    else:
+        for k in f.get("delete", "").split(","):
+            if k: r.pop(k, None)
+        for k, v in f.items():
+            if k not in ("delete", "digest"): r[k] = int(v) if k == "enable" else v
+    renumber(rules); return ok(None)
+
+
+async def fw_rule_delete(request):
+    rules = renumber(fw_rules.setdefault(fw_scope(request), [])); rules.pop(int(request.match_info["pos"])); renumber(rules)
+    return ok(None)
+
+
+async def fw_opts_get(request):
+    return ok(fw_opts.setdefault(fw_scope(request), dict(enable=0)))
+
+
+async def fw_opts_put(request):
+    f = await form_of(request); o = fw_opts.setdefault(fw_scope(request), {})
+    print(f"[fw {fw_scope(request)}] options {f}", flush=True)
+    o.update({k: (int(v) if v.isdigit() else v) for k, v in f.items() if k != "digest"}); return ok(None)
+
+
+async def fw_groups(_):
+    return ok([dict(group="webservers", comment="HTTP/HTTPS in"), dict(group="monitoring", comment="exporters")])
+
+
+# ---------------------------------------------------------------- HA
+
+ha_res = {"vm:100": dict(sid="vm:100", type="vm", state="started", group="prefer-pve1", max_restart=1, max_relocate=1, comment="web"),
+          "vm:101": dict(sid="vm:101", type="vm", state="started", max_restart=2, max_relocate=1),
+          "ct:200": dict(sid="ct:200", type="ct", state="ignored")}
+
+
+async def ha_resources(_): return ok(list(ha_res.values()))
+
+
+async def ha_add(request):
+    f = await form_of(request); print(f"[ha] add {f}", flush=True)
+    ha_res[f["sid"]] = dict(f, type=f["sid"].split(":")[0]); return ok(None)
+
+
+async def ha_put(request):
+    f = await form_of(request); sid = request.match_info["sid"]; print(f"[ha] {sid} {f}", flush=True)
+    r = ha_res[sid]
+    for k in f.get("delete", "").split(","):
+        if k: r.pop(k, None)
+    r.update({k: v for k, v in f.items() if k not in ("delete", "digest")}); return ok(None)
+
+
+async def ha_delete(request):
+    ha_res.pop(request.match_info["sid"], None); return ok(None)
+
+
+async def ha_migrate(request):
+    f = await form_of(request); sid = request.match_info["sid"]; vid = int(sid.split(":")[1])
+    print(f"[ha] migrate {sid} -> {f}", flush=True)
+    guests[vid]["node"] = f["node"]; return ok(None)
+
+
+async def ha_status(_):
+    out = [dict(id="quorum", type="quorum", node="pve1", status="OK", quorate=1),
+           dict(id="master", type="master", node="pve1", status="pve1 (active, " + time.strftime("%a %b %d %H:%M:%S %Y") + ")"),
+           dict(id="lrm:pve1", type="lrm", node="pve1", status="pve1 (active)"),
+           dict(id="lrm:pve2", type="lrm", node="pve2", status="pve2 (idle)")]
+    for sid, r in ha_res.items():
+        vid = int(sid.split(":")[1]); g = guests.get(vid)
+        st = r.get("state", "started")
+        out.append(dict(id="service:" + sid, type="service", sid=sid, node=g["node"] if g else "?", state=st if st != "started" or (g and g["status"] == "running") else "starting",
+                        crm_state=st, status=f"{sid} ({g['node'] if g else '?'}, {st})"))
+    return ok(out)
+
+
+async def ha_groups(_): return ok([dict(group="prefer-pve1", nodes="pve1:2,pve2:1"), dict(group="any")])
+
+
+# ---------------------------------------------------------------- replication
+
+repl = {"101-0": dict(id="101-0", guest=101, target="pve2", schedule="*/15", type="local", source="pve1", jobnum=0),
+        "100-0": dict(id="100-0", guest=100, target="pve2", schedule="*/30", rate=50, comment="web", type="local", source="pve1", jobnum=0)}
+
+
+async def repl_list(_): return ok(list(repl.values()))
+
+
+async def repl_add(request):
+    f = await form_of(request); print(f"[repl] add {f}", flush=True)
+    repl[f["id"]] = dict(f, guest=int(f["id"].split("-")[0]), source=guests[int(f["id"].split("-")[0])]["node"]); return ok(None)
+
+
+async def repl_put(request):
+    f = await form_of(request); r = repl[request.match_info["id"]]; print(f"[repl] {r['id']} {f}", flush=True)
+    for k in f.get("delete", "").split(","):
+        if k: r.pop(k, None)
+    r.update({k: v for k, v in f.items() if k not in ("delete", "digest")}); return ok(None)
+
+
+async def repl_delete(request):
+    repl.pop(request.match_info["id"], None); return ok(None)
+
+
+async def repl_status(request):
+    now = int(time.time()); out = []
+    for r in repl.values():
+        if r.get("source") != request.match_info["node"]: continue
+        fail = r["id"] == "100-0"
+        out.append(dict(id=r["id"], guest=r["guest"], last_sync=now - 600, next_sync=now + 300, duration=4.2, fail_count=2 if fail else 0,
+                        error="command 'zfs snapshot' failed: dataset is busy" if fail else None, state="error" if fail else "ok"))
+    return ok(out)
+
+
+async def repl_now(request):
+    print(f"[repl] schedule_now {request.match_info['id']}", flush=True); return ok(None)
+
+
+async def repl_log(request):
+    return ok([dict(n=1, t="2026-12-01 10:00:00 101-0: start replication job"), dict(n=2, t="2026-12-01 10:00:01 101-0: guest => VM 101"),
+               dict(n=3, t="2026-12-01 10:00:04 101-0: end replication job")])
+
+
+# ---------------------------------------------------------------- Ceph
+
+ceph_flags = {"noout": False, "noscrub": False}
+osd_in = {0: 1, 1: 1, 2: 1, 3: 1}
+
+
+async def ceph_status(_):
+    n_in = sum(osd_in.values())
+    checks = {}
+    if ceph_flags["noout"]: checks["OSDMAP_FLAGS"] = dict(severity="HEALTH_WARN", summary=dict(message="noout flag(s) set"))
+    if n_in < 4: checks["PG_DEGRADED"] = dict(severity="HEALTH_WARN", summary=dict(message="Degraded data redundancy: 120/3600 objects degraded"))
+    return ok(dict(health=dict(status="HEALTH_WARN" if checks else "HEALTH_OK", checks=checks),
+                   pgmap=dict(num_pgs=129, bytes_used=1_400 * 2**30, bytes_total=7_200 * 2**30, read_bytes_sec=random.randint(2, 40) * 2**20,
+                              write_bytes_sec=random.randint(1, 20) * 2**20, read_op_per_sec=random.randint(50, 400), write_op_per_sec=random.randint(20, 200),
+                              pgs_by_state=[dict(state_name="active+clean", count=129 if n_in == 4 else 101)] + ([] if n_in == 4 else [dict(state_name="active+undersized+degraded", count=28)])),
+                   osdmap=dict(num_osds=4, num_up_osds=4, num_in_osds=n_in)))
+
+
+async def ceph_flags_get(_): return ok([dict(name=k, value=v, description=k) for k, v in ceph_flags.items()])
+
+
+async def ceph_flag_put(request):
+    f = await form_of(request); ceph_flags[request.match_info["flag"]] = f.get("value") in ("1", "true"); return ok(None)
+
+
+async def ceph_osd(_):
+    def osd(i, host):
+        return dict(id=i, name=f"osd.{i}", type="osd", status="up", device_class="ssd", percent_used=18.5 + i * 2.1, total_space=1800 * 2**30,
+                    **{"in": osd_in[i]})
+    return ok(dict(root=dict(name="default", type="root", children=[
+        dict(name="pve1", type="host", children=[osd(0, "pve1"), osd(1, "pve1")]),
+        dict(name="pve2", type="host", children=[osd(2, "pve2"), osd(3, "pve2")])])))
+
+
+async def ceph_osd_inout(request):
+    osd_in[int(request.match_info["id"])] = 1 if request.match_info["dir"] == "in" else 0; return ok(None)
+
+
+async def ceph_pool(_):
+    return ok([dict(pool_name="vm-pool", size=3, min_size=2, pg_num=128, bytes_used=1_350 * 2**30, percent_used=0.19, crush_rule_name="replicated_rule"),
+               dict(pool_name=".mgr", size=3, min_size=2, pg_num=1, bytes_used=2 * 2**20, percent_used=0.0, crush_rule_name="replicated_rule")])
+
+
+async def ceph_mon(_):
+    return ok([dict(name="pve1", host="pve1", addr="192.0.2.10:6789/0", quorum=1, ceph_version="18.2.4"),
+               dict(name="pve2", host="pve2", addr="192.0.2.11:6789/0", quorum=1, ceph_version="18.2.4")])
+
+
+def add_manage_routes(r, p):
+    r.add_get(p + "/cluster/nextid", nextid)
+    r.add_get(p + "/nodes/{node}/storage", node_storage)
+    r.add_get(p + "/nodes/{node}/storage/{storage}/content", storage_content)
+    r.add_delete(p + "/nodes/{node}/storage/{storage}/content/{volid:.+}", storage_content_delete)
+    r.add_get(p + "/nodes/{node}/network", node_network)
+    r.add_post(p + "/nodes/{node}/vzdump", vzdump)
+    r.add_post(p + "/nodes/{node}/termproxy", termproxy)
+    r.add_post(p + "/nodes/{node}/{type:qemu|lxc}", create_guest)
+    r.add_post(p + "/nodes/{node}/{type}/{vmid}/clone", clone_guest)
+    r.add_post(p + "/nodes/{node}/{type}/{vmid}/migrate", migrate_guest)
+    r.add_post(p + "/nodes/{node}/{type}/{vmid}/termproxy", termproxy)
+    r.add_put(p + "/nodes/{node}/{type}/{vmid}/config", set_config)
+    r.add_post(p + "/nodes/{node}/{type}/{vmid}/config", set_config)
+    r.add_put(p + "/nodes/{node}/{type}/{vmid}/resize", resize)
+    r.add_delete(p + "/nodes/{node}/{type:qemu|lxc}/{vmid:\\d+}", delete_guest)
+    r.add_get(p + "/{tail:.*}/firewall/rules", fw_rules_get)
+    r.add_post(p + "/{tail:.*}/firewall/rules", fw_rules_post)
+    r.add_put(p + "/{tail:.*}/firewall/rules/{pos}", fw_rule_put)
+    r.add_delete(p + "/{tail:.*}/firewall/rules/{pos}", fw_rule_delete)
+    r.add_get(p + "/{tail:.*}/firewall/options", fw_opts_get)
+    r.add_put(p + "/{tail:.*}/firewall/options", fw_opts_put)
+    r.add_get(p + "/cluster/firewall/groups", fw_groups)
+    r.add_get(p + "/cluster/ha/resources", ha_resources)
+    r.add_post(p + "/cluster/ha/resources", ha_add)
+    r.add_put(p + "/cluster/ha/resources/{sid}", ha_put)
+    r.add_delete(p + "/cluster/ha/resources/{sid}", ha_delete)
+    r.add_post(p + "/cluster/ha/resources/{sid}/migrate", ha_migrate)
+    r.add_post(p + "/cluster/ha/resources/{sid}/relocate", ha_migrate)
+    r.add_get(p + "/cluster/ha/status/current", ha_status)
+    r.add_get(p + "/cluster/ha/groups", ha_groups)
+    r.add_get(p + "/cluster/replication", repl_list)
+    r.add_post(p + "/cluster/replication", repl_add)
+    r.add_put(p + "/cluster/replication/{id}", repl_put)
+    r.add_delete(p + "/cluster/replication/{id}", repl_delete)
+    r.add_get(p + "/nodes/{node}/replication", repl_status)
+    r.add_post(p + "/nodes/{node}/replication/{id}/schedule_now", repl_now)
+    r.add_get(p + "/nodes/{node}/replication/{id}/log", repl_log)
+    r.add_get(p + "/cluster/ceph/status", ceph_status)
+    r.add_get(p + "/cluster/ceph/flags", ceph_flags_get)
+    r.add_put(p + "/cluster/ceph/flags/{flag}", ceph_flag_put)
+    r.add_get(p + "/nodes/{node}/ceph/osd", ceph_osd)
+    r.add_post(p + "/nodes/{node}/ceph/osd/{id}/{dir:in|out}", ceph_osd_inout)
+    r.add_get(p + "/nodes/{node}/ceph/pool", ceph_pool)
+    r.add_get(p + "/nodes/{node}/ceph/mon", ceph_mon)
 
 
 # ---------------------------------------------------------------- fake Synology DSM, Jellyfin, windows_exporter
@@ -591,6 +1162,7 @@ def make_app():
     r.add_get(p + "/nodes/{node}/{type}/{vmid}/vncwebsocket", vncwebsocket)
     r.add_post(p + "/nodes/{node}/vncshell", vncshell)
     r.add_get(p + "/nodes/{node}/vncwebsocket", vncwebsocket)
+    add_manage_routes(r, p)
     r.add_get("/webapi/auth.cgi", syno_auth)
     r.add_get("/webapi/entry.cgi", syno_entry)
     r.add_get("/System/Info", jf_info)

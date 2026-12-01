@@ -20,4 +20,27 @@ public interface IDialogs
     Task<bool> CustomizeTileAsync(ServiceTileViewModel tile);
     /// <summary>Opens (or focuses) the live status window for a homelab service.</summary>
     void ShowStatusWindow(ServiceTileViewModel tile);
+    /// <summary>Shows a create / clone / migrate / backup / restore / hardware form.</summary>
+    Task<GuestOperation?> GuestFormAsync(GuestForm kind, Api.ProxmoxClient api, GuestFormContext ctx);
+    /// <summary>Generic form for firewall rules, HA resources and replication jobs.</summary>
+    Task<Dictionary<string, string>?> ClusterFormAsync(ClusterForm kind, ClusterFormContext ctx);
 }
+
+public enum GuestForm { CreateVm, CreateCt, Clone, Migrate, Backup, Restore, EditHardware }
+
+/// <summary>What a guest form needs: the current node, all online nodes, the guest (or backup) it is about, and the IDs in use.</summary>
+public sealed record GuestFormContext(string Node, IReadOnlyList<string> Nodes, ResourceViewModel? Guest, Api.StorageItem? Backup,
+    IReadOnlySet<int> UsedIds, IReadOnlySet<int> RunningIds);
+
+/// <summary>Work a form produced: a label for the status line and the API call(s), returning a task UPID if one was started.</summary>
+public sealed record GuestOperation(string Label, Func<Task<string?>> Run);
+
+public enum ClusterForm { FirewallRule, HaResource, ReplicationJob }
+
+public sealed record GuestRef(int Id, string Name, string Node, string Type)
+{
+    public override string ToString() => $"{Id} ({Name}) on {Node}";
+}
+
+/// <summary>Existing item (null = add), nodes, groups (firewall security groups or HA groups) and guests to pick from.</summary>
+public sealed record ClusterFormContext(object? Existing, IReadOnlyList<string> Nodes, IReadOnlyList<string> Groups, IReadOnlyList<GuestRef> Guests);

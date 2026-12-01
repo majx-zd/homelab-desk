@@ -3,6 +3,7 @@
         xmlns:vm="using:ProxmoxDesk.ViewModels"
         xmlns:api="using:ProxmoxDesk.Api"
         xmlns:c="using:ProxmoxDesk.Controls"
+        xmlns:t="using:ProxmoxDesk.Terminal"
         x:Class="ProxmoxDesk.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Title="Homelab Desk"
@@ -454,6 +455,18 @@
             <Button Classes="tool" Content="Resume" Command="{Binding GuestActionCommand}" CommandParameter="resume" />
             <Button Classes="tool" Content="🖵 Console" Command="{Binding OpenConsoleCommand}" IsEnabled="{Binding SelectedItem.CanConsole}" />
             <Button Classes="tool" Content="⌨ SSH" ToolTip.Tip="Open an SSH session in Windows Terminal (IP from the container, or the VM's guest agent)" Command="{Binding OpenSshCommand}" IsEnabled="{Binding SelectedItem.IsRunning}" />
+            <Border Width="1" Background="{StaticResource PanelBorderBrush}" Margin="4,4,10,4" />
+            <Button Classes="tool" Content="⧉ Clone" ToolTip.Tip="Make a copy (full, or linked from a template)" Command="{Binding CloneGuestCommand}" />
+            <Button Classes="tool" Content="⇄ Migrate" ToolTip.Tip="Move to another node (live for running VMs)" Command="{Binding MigrateGuestCommand}" />
+            <Button Classes="tool" Content="⛁ Back up" ToolTip.Tip="Back up now (vzdump)" Command="{Binding BackupGuestCommand}" IsEnabled="{Binding !SelectedItem.IsTemplate}" />
+            <Button Classes="tool" Content="⚙ Hardware" ToolTip.Tip="CPU, memory, disks, CD/DVD, network" Command="{Binding EditHardwareCommand}" />
+            <Button Classes="tool danger" Content="🗑 Delete" ToolTip.Tip="Delete this guest and its disks (must be stopped)" Command="{Binding DeleteGuestCommand}" IsEnabled="{Binding !SelectedItem.IsRunning}" />
+          </WrapPanel>
+
+          <WrapPanel IsVisible="{Binding SelectedItem.IsNodeOrDatacenter}">
+            <Button Classes="tool accent" Content="+ Create VM" Command="{Binding CreateVmCommand}" />
+            <Button Classes="tool accent" Content="+ Create CT" Command="{Binding CreateCtCommand}" />
+            <Button Classes="tool" Content="⟲ Restore backup" ToolTip.Tip="Restore a VM or container from a vzdump backup" Command="{Binding RestoreBackupCommand}" />
           </WrapPanel>
 
           <WrapPanel IsVisible="{Binding SelectedItem.IsNode}">
@@ -625,10 +638,23 @@
           <TabItem Header="Console" IsVisible="{Binding SelectedItem.HasConsole}">
             <DockPanel>
               <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <ComboBox SelectedIndex="{Binding ConsoleKind}" IsVisible="{Binding !SelectedItem.IsQemu}" Margin="0,0,6,0" VerticalAlignment="Center"
+                          ToolTip.Tip="Terminal: text console with copy and paste (like xterm.js in the web UI). Graphical: VNC.">
+                  <ComboBoxItem Content="Terminal" />
+                  <ComboBoxItem Content="Graphical (VNC)" />
+                </ComboBox>
+                <ComboBox SelectedIndex="{Binding ConsoleEncoding}" IsVisible="{Binding ShowVncEncoding}" Margin="0,0,6,0" VerticalAlignment="Center"
+                          ToolTip.Tip="How the screen is sent. Auto (Tight + JPEG) is smallest over slow links; Lossless (ZRLE) keeps text sharp; Raw is best on a fast LAN. Applies on the next Connect.">
+                  <ComboBoxItem Content="Auto (Tight)" />
+                  <ComboBoxItem Content="Lossless (ZRLE)" />
+                  <ComboBoxItem Content="Raw (LAN)" />
+                </ComboBox>
                 <Button Classes="tool accent" Content="Connect" Command="{Binding OpenConsoleCommand}" IsEnabled="{Binding SelectedItem.CanConsole}" />
                 <Button Classes="tool" Content="Disconnect" Command="{Binding CloseConsoleCommand}" IsEnabled="{Binding IsConsoleConnected}" />
-                <Button Classes="tool" Content="Ctrl+Alt+Del" Command="{Binding SendKeysCommand}" CommandParameter="ctrl-alt-del" IsEnabled="{Binding IsConsoleConnected}" />
-                <DropDownButton Classes="tool" Content="Keys" IsEnabled="{Binding IsConsoleConnected}" Margin="0,0,6,0">
+                <Button Classes="tool" Content="Copy" Click="OnTerminalCopy" IsVisible="{Binding IsTerminalConnected}" ToolTip.Tip="Copy the selection (Ctrl+Shift+C)" />
+                <Button Classes="tool" Content="Paste" Click="OnTerminalPaste" IsVisible="{Binding IsTerminalConnected}" ToolTip.Tip="Paste the clipboard (Ctrl+Shift+V or Shift+Insert)" />
+                <Button Classes="tool" Content="Ctrl+Alt+Del" Command="{Binding SendKeysCommand}" CommandParameter="ctrl-alt-del" IsEnabled="{Binding IsVncConnected}" IsVisible="{Binding !IsTerminalConnected}" />
+                <DropDownButton Classes="tool" Content="Keys" IsEnabled="{Binding IsVncConnected}" IsVisible="{Binding !IsTerminalConnected}" Margin="0,0,6,0">
                   <DropDownButton.Flyout>
                     <MenuFlyout>
                       <MenuItem Header="Ctrl+Alt+Backspace" Command="{Binding SendKeysCommand}" CommandParameter="ctrl-alt-bksp" />
@@ -643,15 +669,18 @@
                     </MenuFlyout>
                   </DropDownButton.Flyout>
                 </DropDownButton>
-                <Button Classes="tool" Content="Type clipboard" ToolTip.Tip="Types the text on your clipboard into the console, key by key" Command="{Binding TypeClipboardCommand}" IsEnabled="{Binding IsConsoleConnected}" />
-                <ToggleButton Classes="tool" Content="Scale to fit" IsChecked="{Binding ConsoleScaleToFit}" Margin="0,0,6,0" />
-                <Button Classes="tool" Content="⤢ Full screen" Click="OnFullScreen" IsEnabled="{Binding IsConsoleConnected}" />
+                <Button Classes="tool" Content="Type clipboard" ToolTip.Tip="Types the text on your clipboard into the console, key by key" Command="{Binding TypeClipboardCommand}" IsEnabled="{Binding IsVncConnected}" IsVisible="{Binding !IsTerminalConnected}" />
+                <ToggleButton Classes="tool" Content="Scale to fit" IsChecked="{Binding ConsoleScaleToFit}" Margin="0,0,6,0" IsVisible="{Binding !IsTerminalConnected}" />
+                <Button Classes="tool" Content="⤢ Full screen" Click="OnFullScreen" IsEnabled="{Binding IsVncConnected}" IsVisible="{Binding !IsTerminalConnected}" />
                 <TextBlock Text="{Binding ConsoleStatus}" Classes="muted" VerticalAlignment="Center" Margin="10,0" />
               </WrapPanel>
               <Border Classes="panel" ClipToBounds="True">
-                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-                  <c:VncView x:Name="Vnc" Client="{Binding ConsoleClient}" ScaleToFit="{Binding ConsoleScaleToFit}" />
-                </ScrollViewer>
+                <Panel>
+                  <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" IsVisible="{Binding !IsTerminalConnected}">
+                    <c:VncView x:Name="Vnc" Client="{Binding ConsoleClient}" ScaleToFit="{Binding ConsoleScaleToFit}" />
+                  </ScrollViewer>
+                  <t:TerminalView x:Name="Term" Session="{Binding TerminalSession}" IsVisible="{Binding IsTerminalConnected}" />
+                </Panel>
               </Border>
             </DockPanel>
           </TabItem>
@@ -684,6 +713,10 @@
 
           <!-- ============ HARDWARE / OPTIONS ============ -->
           <TabItem Header="Configuration" IsVisible="{Binding SelectedItem.IsGuest}">
+            <DockPanel>
+            <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+              <Button Classes="tool accent" Content="⚙ Edit hardware" Command="{Binding EditHardwareCommand}" />
+            </WrapPanel>
             <Border Classes="panel" Padding="14,10">
               <ScrollViewer>
                 <ItemsControl ItemsSource="{Binding Config}">
@@ -698,6 +731,261 @@
                 </ItemsControl>
               </ScrollViewer>
             </Border>
+            </DockPanel>
+          </TabItem>
+
+          <!-- ============ BACKUPS (guest) ============ -->
+          <TabItem Header="Backups" IsVisible="{Binding SelectedItem.IsGuest}">
+            <DockPanel>
+              <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <Button Classes="tool accent" Content="⛁ Back up now" Command="{Binding BackupGuestCommand}" IsEnabled="{Binding !SelectedItem.IsTemplate}" />
+                <Button Classes="tool" Content="⟲ Restore" ToolTip.Tip="Restore the selected backup (over this guest, or as a new one)" Command="{Binding RestoreBackupCommand}" IsEnabled="{Binding HasBackup}" />
+                <Button Classes="tool danger" Content="Delete" Command="{Binding DeleteBackupCommand}" IsEnabled="{Binding HasBackup}" />
+                <Button Classes="tool" Content="⟳" Command="{Binding ReloadBackupsCommand}" />
+                <TextBlock Text="{Binding BackupsMessage}" Classes="muted" VerticalAlignment="Center" Margin="10,0" />
+              </WrapPanel>
+              <Border Classes="panel">
+                <ListBox Classes="table" ItemsSource="{Binding Backups}" SelectedItem="{Binding SelectedBackup}" Background="Transparent">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="api:StorageItem">
+                      <Grid ColumnDefinitions="150,90,120,*">
+                        <TextBlock Text="{Binding TimeText}" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="1" Text="{Binding SizeText}" Classes="muted" />
+                        <TextBlock Grid.Column="2" Text="{Binding Storage}" Classes="muted" />
+                        <TextBlock Grid.Column="3" Text="{Binding Notes}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding VolId}" />
+                      </Grid>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </Border>
+            </DockPanel>
+          </TabItem>
+
+          <!-- ============ FIREWALL (datacenter / node / guest) ============ -->
+          <TabItem Header="Firewall" IsVisible="{Binding !SelectedItem.IsStorage}">
+            <DockPanel DataContext="{Binding Cluster}" x:DataType="vm:ClusterViewModel">
+              <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,8">
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                  <TextBlock Text="{Binding FirewallScopeText}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  <Border CornerRadius="4" Padding="8,2" Background="{Binding FirewallStateBrush}" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding FirewallStateText}" FontSize="12" FontWeight="SemiBold" Foreground="#0E1013" />
+                  </Border>
+                  <Button Classes="tool" Content="{Binding FirewallToggleText}" Command="{Binding ToggleFirewallCommand}" />
+                  <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding FirewallHasPolicy}">
+                    <TextBlock Text="Incoming:" Classes="muted" VerticalAlignment="Center" />
+                    <DropDownButton Classes="tool" Content="{Binding PolicyIn}">
+                      <DropDownButton.Flyout>
+                        <MenuFlyout>
+                          <MenuItem Header="ACCEPT" Command="{Binding SetPolicyCommand}" CommandParameter="in:ACCEPT" />
+                          <MenuItem Header="DROP" Command="{Binding SetPolicyCommand}" CommandParameter="in:DROP" />
+                          <MenuItem Header="REJECT" Command="{Binding SetPolicyCommand}" CommandParameter="in:REJECT" />
+                        </MenuFlyout>
+                      </DropDownButton.Flyout>
+                    </DropDownButton>
+                    <TextBlock Text="Outgoing:" Classes="muted" VerticalAlignment="Center" />
+                    <DropDownButton Classes="tool" Content="{Binding PolicyOut}">
+                      <DropDownButton.Flyout>
+                        <MenuFlyout>
+                          <MenuItem Header="ACCEPT" Command="{Binding SetPolicyCommand}" CommandParameter="out:ACCEPT" />
+                          <MenuItem Header="DROP" Command="{Binding SetPolicyCommand}" CommandParameter="out:DROP" />
+                          <MenuItem Header="REJECT" Command="{Binding SetPolicyCommand}" CommandParameter="out:REJECT" />
+                        </MenuFlyout>
+                      </DropDownButton.Flyout>
+                    </DropDownButton>
+                  </StackPanel>
+                </StackPanel>
+                <WrapPanel>
+                  <Button Classes="tool accent" Content="+ Add rule" Command="{Binding AddRuleCommand}" ToolTip.Tip="Adds above the selected rule, or at the top" />
+                  <Button Classes="tool" Content="Edit" Command="{Binding EditRuleCommand}" CommandParameter="{x:Null}" IsEnabled="{Binding HasRule}" />
+                  <Button Classes="tool" Content="On / off" Command="{Binding ToggleRuleCommand}" CommandParameter="{x:Null}" IsEnabled="{Binding HasRule}" />
+                  <Button Classes="tool" Content="▲" Command="{Binding MoveRuleCommand}" CommandParameter="up" IsEnabled="{Binding HasRule}" ToolTip.Tip="Rules are checked top to bottom; the first match wins" />
+                  <Button Classes="tool" Content="▼" Command="{Binding MoveRuleCommand}" CommandParameter="down" IsEnabled="{Binding HasRule}" />
+                  <Button Classes="tool danger" Content="Delete" Command="{Binding DeleteRuleCommand}" IsEnabled="{Binding HasRule}" />
+                  <TextBlock Text="{Binding FirewallMessage}" Classes="muted" VerticalAlignment="Center" Margin="10,0" />
+                </WrapPanel>
+              </StackPanel>
+              <Border Classes="panel">
+                <ListBox Classes="table" ItemsSource="{Binding FirewallRules}" SelectedItem="{Binding SelectedRule}" Background="Transparent">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="api:FirewallRule">
+                      <Grid ColumnDefinitions="36,46,60,90,200,260,*" Background="Transparent" DoubleTapped="OnFirewallRuleDoubleTapped">
+                        <TextBlock Text="{Binding Pos}" Classes="muted" />
+                        <TextBlock Grid.Column="1" Text="{Binding EnabledText}" Classes.muted="{Binding !IsEnabled}" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="2" Text="{Binding TypeText}" />
+                        <TextBlock Grid.Column="3" Text="{Binding Action}" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="4" Text="{Binding What}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="5" Text="{Binding FromTo}" Classes="muted" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="6" Text="{Binding Comment}" Classes="muted" TextTrimming="CharacterEllipsis" />
+                      </Grid>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </Border>
+            </DockPanel>
+          </TabItem>
+
+          <!-- ============ HA (datacenter) ============ -->
+          <TabItem Header="HA" IsVisible="{Binding SelectedItem.IsDatacenter}">
+            <DockPanel DataContext="{Binding Cluster}" x:DataType="vm:ClusterViewModel">
+              <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <Button Classes="tool accent" Content="+ Add" Command="{Binding AddHaCommand}" />
+                <Button Classes="tool" Content="Edit" Command="{Binding EditHaCommand}" IsEnabled="{Binding HasHaResource}" />
+                <Button Classes="tool" Content="▶ Started" Command="{Binding SetHaStateCommand}" CommandParameter="started" IsEnabled="{Binding HasHaResource}" />
+                <Button Classes="tool" Content="■ Stopped" Command="{Binding SetHaStateCommand}" CommandParameter="stopped" IsEnabled="{Binding HasHaResource}" />
+                <Button Classes="tool" Content="⇄ Move to node" Command="{Binding MigrateHaCommand}" IsEnabled="{Binding HasHaResource}" />
+                <Button Classes="tool danger" Content="Remove" Command="{Binding RemoveHaCommand}" IsEnabled="{Binding HasHaResource}" />
+                <TextBlock Text="{Binding HaMessage}" Classes="muted" VerticalAlignment="Center" Margin="10,0" TextWrapping="Wrap" />
+              </WrapPanel>
+              <Border DockPanel.Dock="Top" Classes="panel" Padding="14,10" Margin="0,0,0,8">
+                <ItemsControl ItemsSource="{Binding HaStatus}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="api:KeyValueEntry">
+                      <Grid ColumnDefinitions="140,*" Margin="0,2">
+                        <TextBlock Text="{Binding Key}" Classes="muted" />
+                        <TextBlock Grid.Column="1" Text="{Binding Value}" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </Border>
+              <Border Classes="panel">
+                <ListBox Classes="table" ItemsSource="{Binding HaResources}" SelectedItem="{Binding SelectedHa}" Background="Transparent">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="api:HaResource">
+                      <Grid ColumnDefinitions="220,90,90,110,170,*">
+                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Text="{Binding State}" />
+                        <TextBlock Grid.Column="2" Text="{Binding Node}" Classes="muted" />
+                        <TextBlock Grid.Column="3" Text="{Binding CrmState}" Classes="muted" />
+                        <TextBlock Grid.Column="4" Text="{Binding Limits}" Classes="muted" />
+                        <TextBlock Grid.Column="5" Text="{Binding Group}" Classes="muted" TextTrimming="CharacterEllipsis" />
+                      </Grid>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </Border>
+            </DockPanel>
+          </TabItem>
+
+          <!-- ============ REPLICATION (datacenter) ============ -->
+          <TabItem Header="Replication" IsVisible="{Binding SelectedItem.IsDatacenter}">
+            <DockPanel DataContext="{Binding Cluster}" x:DataType="vm:ClusterViewModel">
+              <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <Button Classes="tool accent" Content="+ Add job" Command="{Binding AddJobCommand}" />
+                <Button Classes="tool" Content="Edit" Command="{Binding EditJobCommand}" IsEnabled="{Binding HasJob}" />
+                <Button Classes="tool" Content="▶ Run now" Command="{Binding RunJobNowCommand}" IsEnabled="{Binding HasJob}" />
+                <Button Classes="tool" Content="Log" Command="{Binding ShowJobLogCommand}" IsEnabled="{Binding HasJob}" />
+                <Button Classes="tool danger" Content="Delete" Command="{Binding DeleteJobCommand}" IsEnabled="{Binding HasJob}" />
+              </WrapPanel>
+              <TextBlock DockPanel.Dock="Top" Text="{Binding ReplicationMessage}" Classes="muted" TextWrapping="Wrap" Margin="0,0,0,8" />
+              <Border Classes="panel">
+                <ListBox Classes="table" ItemsSource="{Binding ReplicationJobs}" SelectedItem="{Binding SelectedJob}" Background="Transparent">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="api:ReplicationJob">
+                      <Grid ColumnDefinitions="70,170,110,80,150,150,70,*">
+                        <TextBlock Text="{Binding Id}" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="1" Text="{Binding GuestText}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="2" Text="{Binding Target, StringFormat='→ {0}'}" />
+                        <TextBlock Grid.Column="3" Text="{Binding ScheduleText}" Classes="muted" />
+                        <TextBlock Grid.Column="4" Text="{Binding LastSync, StringFormat='last {0}'}" Classes="muted" />
+                        <TextBlock Grid.Column="5" Text="{Binding NextSync, StringFormat='next {0}'}" Classes="muted" />
+                        <TextBlock Grid.Column="6" Text="{Binding Duration}" Classes="muted" />
+                        <TextBlock Grid.Column="7" Text="{Binding StatusText}" Classes.error="{Binding HasError}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Error}" />
+                      </Grid>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </Border>
+            </DockPanel>
+          </TabItem>
+
+          <!-- ============ CEPH (datacenter) ============ -->
+          <TabItem Header="Ceph" IsVisible="{Binding SelectedItem.IsDatacenter}">
+            <Panel DataContext="{Binding Cluster}" x:DataType="vm:ClusterViewModel">
+              <Border Classes="panel" Padding="20" IsVisible="{Binding !CephAvailable}" VerticalAlignment="Top">
+                <TextBlock Text="{Binding CephMessage}" TextWrapping="Wrap" />
+              </Border>
+              <ScrollViewer IsVisible="{Binding CephAvailable}">
+                <StackPanel Spacing="10">
+                  <Border Classes="panel" Padding="16,12">
+                    <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto">
+                      <Border CornerRadius="6" Padding="12,6" Background="{Binding CephHealthBrush}" Grid.RowSpan="2" VerticalAlignment="Top" Margin="0,0,16,0">
+                        <TextBlock Text="{Binding CephHealth}" FontWeight="Bold" FontSize="18" Foreground="#0E1013" />
+                      </Border>
+                      <TextBlock Grid.Column="1" Text="{Binding CephUsage}" FontWeight="SemiBold" />
+                      <ProgressBar Grid.Column="1" Grid.Row="1" Value="{Binding CephPercent}" Margin="0,6,0,0" />
+                      <TextBlock Grid.Column="1" Grid.Row="2" Text="{Binding CephIo}" Classes="muted" Margin="0,6,0,0" />
+                      <TextBlock Grid.Column="1" Grid.Row="3" Text="{Binding CephPgSummary}" Classes="muted" TextWrapping="Wrap" />
+                      <Button Grid.Column="2" Classes="tool" Content="{Binding NooutText}" Command="{Binding ToggleNooutCommand}" VerticalAlignment="Top"
+                              ToolTip.Tip="noout stops Ceph from rebalancing while a node is rebooted for maintenance" />
+                    </Grid>
+                  </Border>
+                  <ItemsControl ItemsSource="{Binding CephChecks}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="api:KeyValueEntry">
+                        <Grid ColumnDefinitions="220,*" Margin="0,2">
+                          <TextBlock Text="{Binding Key}" Foreground="Orange" />
+                          <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <StackPanel Orientation="Horizontal" Spacing="10">
+                    <TextBlock Classes="label" Text="OSDS" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding CephOsdSummary}" Classes="muted" VerticalAlignment="Center" />
+                    <Button Classes="tool" Content="Mark in" Command="{Binding OsdInOutCommand}" CommandParameter="in" IsEnabled="{Binding HasOsd}" />
+                    <Button Classes="tool" Content="Mark out" Command="{Binding OsdInOutCommand}" CommandParameter="out" IsEnabled="{Binding HasOsd}" />
+                  </StackPanel>
+                  <Border Classes="panel">
+                    <ListBox Classes="table" ItemsSource="{Binding CephOsds}" SelectedItem="{Binding SelectedOsd}" Background="Transparent">
+                      <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:CephOsd">
+                          <Grid ColumnDefinitions="90,120,100,70,90,*">
+                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                            <TextBlock Grid.Column="1" Text="{Binding Host}" Classes="muted" />
+                            <TextBlock Grid.Column="2" Text="{Binding StateText}" Foreground="{Binding StateBrush}" />
+                            <TextBlock Grid.Column="3" Text="{Binding Class}" Classes="muted" />
+                            <TextBlock Grid.Column="4" Text="{Binding SizeText}" Classes="muted" />
+                            <ProgressBar Grid.Column="5" Value="{Binding Percent}" ToolTip.Tip="{Binding UsedText}" VerticalAlignment="Center" />
+                          </Grid>
+                        </DataTemplate>
+                      </ListBox.ItemTemplate>
+                    </ListBox>
+                  </Border>
+                  <TextBlock Classes="label" Text="POOLS" />
+                  <Border Classes="panel">
+                    <ItemsControl ItemsSource="{Binding CephPools}" Margin="12,6">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="api:CephPool">
+                          <Grid ColumnDefinitions="180,90,80,180,*" Margin="0,4">
+                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                            <TextBlock Grid.Column="1" Text="{Binding Replicas, StringFormat='size {0}'}" Classes="muted" />
+                            <TextBlock Grid.Column="2" Text="{Binding PgNum, StringFormat='{}{0} PGs'}" Classes="muted" />
+                            <TextBlock Grid.Column="3" Text="{Binding UsedText}" />
+                            <ProgressBar Grid.Column="4" Value="{Binding PercentValue}" VerticalAlignment="Center" />
+                          </Grid>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </Border>
+                  <TextBlock Classes="label" Text="MONITORS" />
+                  <Border Classes="panel">
+                    <ItemsControl ItemsSource="{Binding CephMons}" Margin="12,6">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="api:CephMon">
+                          <Grid ColumnDefinitions="140,200,140,*" Margin="0,4">
+                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                            <TextBlock Grid.Column="1" Text="{Binding Addr}" Classes="muted" />
+                            <TextBlock Grid.Column="2" Text="{Binding QuorumText}" />
+                            <TextBlock Grid.Column="3" Text="{Binding Version}" Classes="muted" />
+                          </Grid>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </Border>
+                </StackPanel>
+              </ScrollViewer>
+            </Panel>
           </TabItem>
         </TabControl>
       </DockPanel>

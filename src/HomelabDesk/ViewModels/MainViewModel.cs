@@ -57,7 +57,17 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty] private string _pveVersion = "";
 
     // console
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsConsoleConnected))] private RfbClient? _consoleClient;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsConsoleConnected), nameof(IsVncConnected))] private RfbClient? _consoleClient;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsConsoleConnected), nameof(IsTerminalConnected))] private Terminal.TermSession? _terminalSession;
+    /// <summary>0 = text terminal (copy and paste), 1 = graphical VNC. Containers and node shells only; VMs always use VNC.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowVncEncoding))] private int _consoleKind;
+
+    /// <summary>The encoding picker only matters for VNC (VMs always, containers and nodes in Graphical mode).</summary>
+    public bool ShowVncEncoding => SelectedItem is { IsQemu: true } || ConsoleKind == 1;
+    /// <summary>0 = Auto (Tight/JPEG), 1 = Lossless (ZRLE), 2 = Raw.</summary>
+    [ObservableProperty] private int _consoleEncoding;
+    public bool IsVncConnected => ConsoleClient is not null;
+    public bool IsTerminalConnected => TerminalSession is not null;
     [ObservableProperty] private string _consoleStatus = "Not connected. Select a running VM or container and press Connect.";
     [ObservableProperty] private string _consoleTitle = "";
     [ObservableProperty] private bool _consoleScaleToFit = true;
@@ -72,7 +82,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     public bool ShowOverview { get => View == 0; set { if (value) View = 0; else OnPropertyChanged(); } }
     public bool ShowHomelab { get => View == 1; set { if (value) View = 1; else OnPropertyChanged(); } }
     public bool ShowProxmox { get => View == 2; set { if (value) View = 2; else OnPropertyChanged(); } }
-    public bool IsConsoleConnected => ConsoleClient is not null;
+    public bool IsConsoleConnected => ConsoleClient is not null || TerminalSession is not null;
 
     // ------------------------------------------------------------ lifecycle
 
@@ -112,6 +122,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void ApplyResources(List<ClusterResource> resources)
     {
+        // the tree clears its selection when the selected row is removed or moves to another node (deleted, migrated)
+        var previous = SelectedItem;
         var seen = new HashSet<string>();
         var nodes = new List<ResourceViewModel>();
         var byNode = new Dictionary<string, List<ResourceViewModel>>();
@@ -183,8 +195,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             $"VMs {allGuests.Count(g => g.IsQemu && g.IsRunning)}/{allGuests.Count(g => g.IsQemu)} running  ·  " +
             $"Containers {allGuests.Count(g => !g.IsQemu && g.IsRunning)}/{allGuests.Count(g => !g.IsQemu)} running";
 
-        if (SelectedItem is { } sel && !sel.IsDatacenter && !_items.ContainsKey(sel.Id))
-            SelectedItem = Root;
+        var want = previous is null ? null
+            : previous.IsDatacenter ? previous
+            : _items.TryGetValue(previous.Id, out var still) ? still : Root;
+        if (want is not null && !ReferenceEquals(SelectedItem, want))
+            SelectedItem = want;
         else
             RefreshInfo();
     }
@@ -232,10 +247,22 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnSelectedItemChanged(ResourceViewModel? value)
     {
+        OnPropertyChanged(nameof(ShowVncEncoding));
         TableSelection = null;
         if (value is null) return;
-        if (value.IsNodeOrDatacenter) { if (SelectedTab != TabSummary && !(value.IsNode && SelectedTab == TabConsole)) SelectedTab = TabOverview; }
-        else if (value.IsStorage || SelectedTab == TabOverview) SelectedTab = TabSummary;
+        // keep the current tab if the new item has it, else fall back to its first tab
+        bool allowed = SelectedTab switch
+        {
+            TabOverview => value.IsNodeOrDatacenter,
+            TabSummary => true,
+            TabConsole => value.HasConsole,
+            TabSnapshots or TabConfig or TabBackups => value.IsGuest,
+            TabFirewall => !value.IsStorage,
+            TabHa or TabReplication or TabCeph => value.IsDatacenter,
+            _ => false,
+        };
+        if (!allowed) SelectedTab = value.IsNodeOrDatacenter ? TabOverview : TabSummary;
+        else _ = LoadTabAsync(SelectedTab);
         BuildTiles();
         if (value.IsNodeOrDatacenter)
         {
@@ -520,6 +547,24 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             VncProxyInfo proxy;
             string basePath;
+            if (!g.IsQemu && ConsoleKind == 0)
+            {
+                // text terminal over termproxy (what the web UI's xterm.js uses)
+                basePath = g.IsNode ? $"nodes/{g.Name}" : ProxmoxClient.GuestPath(g.Node!, g.ApiType, g.VmId);
+                proxy = await _client.CreateTermProxyAsync(basePath);
+                var tws = await _client.OpenVncWebSocketAsync(basePath, proxy);
+                var term = await Terminal.TermSession.StartAsync(tws, proxy.User ?? _client.UserDisplay, proxy.Ticket, ConsoleTitle);
+                term.Closed += err =>
+                {
+                    if (!ReferenceEquals(TerminalSession, term)) return;
+                    TerminalSession = null;
+                    ConsoleStatus = $"Terminal on {ConsoleTitle} closed" + (err is null ? "." : $": {err}");
+                    _ = term.DisposeAsync();
+                };
+                TerminalSession = term;
+                ConsoleStatus = $"Terminal on {g.Name}  ·  select to copy, right-click or Ctrl+Shift+V to paste";
+                return;
+            }
             if (g.IsNode)
             {
                 proxy = await _client.CreateNodeShellAsync(g.Name);
@@ -531,7 +576,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
                 basePath = ProxmoxClient.GuestPath(g.Node!, g.ApiType, g.VmId);
             }
             var ws = await _client.OpenVncWebSocketAsync(basePath, proxy);
-            var rfb = await RfbClient.ConnectAsync(new WebSocketStream(ws), proxy.Ticket);
+            var rfb = await RfbClient.ConnectAsync(new WebSocketStream(ws), proxy.Ticket, (RfbEncodingMode)ConsoleEncoding);
             rfb.Disconnected += err => Dispatcher.UIThread.Post(() =>
             {
                 if (!ReferenceEquals(ConsoleClient, rfb)) return;
@@ -554,6 +599,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private async Task CloseConsole()
     {
+        if (TerminalSession is { } t)
+        {
+            TerminalSession = null;
+            ConsoleStatus = $"Disconnected from {ConsoleTitle}.";
+            await t.DisposeAsync();
+        }
         var c = ConsoleClient;
         ConsoleClient = null;
         if (c is not null)

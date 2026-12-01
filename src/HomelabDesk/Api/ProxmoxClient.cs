@@ -33,7 +33,7 @@ public sealed class UntrustedCertificateException : Exception
 /// Thin client for the Proxmox VE REST API (https://pve.proxmox.com/pve-docs/api-viewer/).
 /// Supports ticket (user/password) and API token authentication, and pinning self-signed certificates by SHA-256 fingerprint.
 /// </summary>
-public sealed class ProxmoxClient : IDisposable
+public sealed partial class ProxmoxClient : IDisposable
 {
     private static readonly JsonSerializerOptions Json = new()
     {
