@@ -261,7 +261,7 @@ public sealed class RfbClient : IAsyncDisposable
     public async Task SendKeyComboAsync(params uint[] keysyms)
     {
         foreach (var k in keysyms) await SendKeyAsync(k, true);
-        foreach (var k in keysyms.Reverse()) await SendKeyAsync(k, false);
+        foreach (var k in Enumerable.Reverse(keysyms)) await SendKeyAsync(k, false);
     }
 
     /// <summary>Types text by sending one key press per character (useful for pasting passwords into a login prompt).</summary>
