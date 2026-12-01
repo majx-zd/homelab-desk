@@ -81,13 +81,15 @@ public sealed class WmiMonitor : IServiceMonitor
         throw new InvalidOperationException(Hint(host, wsmanError, dcomError));
     }
 
-    private static string Hint(string host, string wsman, string dcom)
+    private string Hint(string host, string wsman, string dcom)
     {
         var tips = new List<string>();
         if (wsman.Contains("TrustedHosts", StringComparison.OrdinalIgnoreCase))
             tips.Add($"WinRM: on THIS PC run in an admin PowerShell:  Set-Item WSMan:\\localhost\\Client\\TrustedHosts -Value '{host}' -Concatenate -Force");
         if (wsman.Contains("Access is denied", StringComparison.OrdinalIgnoreCase) || dcom.Contains("Access is denied", StringComparison.OrdinalIgnoreCase))
-            tips.Add("Access denied: use the built-in Administrator (or a domain admin). Other local admins are blocked remotely by UAC unless LocalAccountTokenFilterPolicy=1 on the server.");
+            tips.Add(_c.Username.Contains('\\') || _c.Username.Contains('@')
+                ? "Access denied: check the password and that the account is in the server's Administrators group. For a local (non-domain) admin other than the built-in Administrator, set LocalAccountTokenFilterPolicy=1 on the server."
+                : "Access denied: if the server is in a domain (or is a domain controller), write the user with its domain: DOMAIN\\user or user@domain.com. For a local admin other than the built-in Administrator, set LocalAccountTokenFilterPolicy=1 on the server.");
         if (dcom.Contains("RPC server is unavailable", StringComparison.OrdinalIgnoreCase))
             tips.Add("DCOM: on the SERVER run:  Enable-NetFirewallRule -DisplayGroup 'Windows Management Instrumentation (WMI)'");
         // Which ports answer tells a firewall problem from a wrong address or a server that's off.
