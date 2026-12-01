@@ -70,7 +70,6 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     public bool IsTerminalConnected => TerminalSession is not null;
     [ObservableProperty] private string _consoleStatus = "Not connected. Select a running VM or container and press Connect.";
     [ObservableProperty] private string _consoleTitle = "";
-    [ObservableProperty] private bool _consoleScaleToFit = true;
     private ResourceViewModel? _consoleTarget;
 
     public bool HasSelection => SelectedItem is not null;
@@ -109,6 +108,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
             await RefreshNodeStatusesAsync();
             BuildTiles();
+            TickDetails();
+            _ = RefreshHardwareAsync();
 
             if (StatusMessage.StartsWith("Connecting") || StatusMessage.StartsWith("Connection lost") || StatusMessage.StartsWith("Updated"))
                 StatusMessage = $"Updated {DateTime.Now:HH:mm:ss}";
@@ -248,6 +249,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     partial void OnSelectedItemChanged(ResourceViewModel? value)
     {
         OnPropertyChanged(nameof(ShowVncEncoding));
+        OnPropertyChanged(nameof(ShowResolution));
         TableSelection = null;
         if (value is null) return;
         // keep the current tab if the new item has it, else fall back to its first tab
@@ -284,6 +286,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         Snapshots.Clear();
         Config.Clear();
         _nodeStatus = null;
+        _agentInfo = new();
+        HourCards.Clear();
+        OnPropertyChanged(nameof(HasHourCards));
+        HourMessage = "";
+        _rrdFor = null;
+        RefreshHostCard();
+        _ = LoadHourAsync(item, cts.Token);
+        _ = LoadAgentInfoAsync(item, cts.Token);
         RefreshInfo();
         try
         {
@@ -362,6 +372,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
                 Add("Pool", item.Pool);
                 Add("Tags", item.Tags?.Replace(";", ", "));
                 Add("Lock", item.Lock);
+                foreach (var kv in _agentInfo) list.Add(kv);
                 break;
             case ResourceKind.Storage:
                 Add("Status", item.Status);
@@ -588,6 +599,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             ConsoleClient = rfb;
             ConsoleStatus = $"Connected to {g.Name}  ·  {rfb.Width}×{rfb.Height}";
             rfb.Resized += () => Dispatcher.UIThread.Post(() => ConsoleStatus = $"Connected to {g.Name}  ·  {rfb.Width}×{rfb.Height}");
+            HookResize(rfb, g);
             rfb.Start();
         }
         catch (Exception ex)

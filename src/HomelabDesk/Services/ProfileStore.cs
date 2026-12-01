@@ -38,6 +38,9 @@ public sealed class AppSettings
     public List<Homelab.ServiceConfig> Services { get; set; } = new();
     /// <summary>Overview tiles can't be dragged while locked.</summary>
     public bool TilesLocked { get; set; }
+    /// <summary>VM console resolution choice (index into MainViewModel.ResolutionChoices) and view mode (0 fit, 1 stretch, 2 actual size).</summary>
+    public int ConsoleResolution { get; set; }
+    public int ConsoleView { get; set; }
 }
 
 public sealed class TileConfig

@@ -10,7 +10,7 @@ namespace ProxmoxDesk.Vnc;
 /// </summary>
 public sealed class RfbClient : IAsyncDisposable
 {
-    private const int EncRaw = 0, EncCopyRect = 1, EncTight = 7, EncZrle = 16, EncDesktopSize = -223, EncCursorPseudo = -239;
+    private const int EncRaw = 0, EncCopyRect = 1, EncTight = 7, EncZrle = 16, EncDesktopSize = -223, EncCursorPseudo = -239, EncExtDesktopSize = -308;
     private const int EncJpegQuality6 = -32 + 6, EncCompressLevel6 = -256 + 6;
 
     private readonly ZlibFeed _zrle = new();
@@ -24,6 +24,15 @@ public sealed class RfbClient : IAsyncDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private Task? _loop;
+
+    /// <summary>True once the server has said it supports ExtendedDesktopSize, i.e. the guest display can be resized from here
+    /// (QEMU with a VirtIO-GPU / QXL display and a guest driver that follows it).</summary>
+    public bool CanResize { get; private set; }
+    /// <summary>Raised when the server answers a resize request: null = accepted, otherwise the reason it was refused.</summary>
+    public event Action<string?>? ResizeResult;
+    /// <summary>Raised once, from the network thread, when the server first reports ExtendedDesktopSize.</summary>
+    public event Action? ResizeSupported;
+    private uint _screenId, _screenFlags;
 
     public int Width { get; private set; }
     public int Height { get; private set; }
@@ -116,9 +125,9 @@ public sealed class RfbClient : IAsyncDisposable
 
         int[] encodings = Mode switch
         {
-            RfbEncodingMode.Auto => new[] { EncTight, EncZrle, EncCopyRect, EncRaw, EncDesktopSize, EncJpegQuality6, EncCompressLevel6 },
-            RfbEncodingMode.Lossless => new[] { EncZrle, EncCopyRect, EncRaw, EncDesktopSize },
-            _ => new[] { EncCopyRect, EncRaw, EncDesktopSize },
+            RfbEncodingMode.Auto => new[] { EncTight, EncZrle, EncCopyRect, EncRaw, EncExtDesktopSize, EncDesktopSize, EncJpegQuality6, EncCompressLevel6 },
+            RfbEncodingMode.Lossless => new[] { EncZrle, EncCopyRect, EncRaw, EncExtDesktopSize, EncDesktopSize },
+            _ => new[] { EncCopyRect, EncRaw, EncExtDesktopSize, EncDesktopSize },
         };
         var se = new byte[4 + 4 * encodings.Length];
         se[0] = 2;
@@ -232,6 +241,40 @@ public sealed class RfbClient : IAsyncDisposable
                     }
                     Resized?.Invoke();
                     break;
+                case EncExtDesktopSize:
+                {
+                    // x = reason (0 server, 1 this client, 2 another client), y = status for client requests
+                    var count = await ReadU8(ct);
+                    await ReadBytes(3, ct);
+                    for (int sc = 0; sc < count; sc++)
+                    {
+                        var id = await ReadU32(ct);
+                        await ReadBytes(8, ct);
+                        var flags = await ReadU32(ct);
+                        if (sc == 0) { _screenId = id; _screenFlags = flags; }
+                    }
+                    if (!CanResize) { CanResize = true; ResizeSupported?.Invoke(); }
+                    if (x == 1)
+                        ResizeResult?.Invoke(y switch
+                        {
+                            0 => null,
+                            1 => "resizing isn't allowed for this VM",
+                            2 => "out of resources",
+                            3 => "the guest display doesn't support that size",
+                            _ => $"refused (status {y})",
+                        });
+                    if (w > 0 && h > 0 && (w != Width || h != Height))
+                    {
+                        lock (FramebufferLock)
+                        {
+                            Width = w;
+                            Height = h;
+                            Framebuffer = new byte[w * h * 4];
+                        }
+                        Resized?.Invoke();
+                    }
+                    break;
+                }
                 case EncCursorPseudo:
                     await ReadBytes(w * h * 4 + ((w + 7) / 8) * h, ct);
                     break;
@@ -472,6 +515,21 @@ public sealed class RfbClient : IAsyncDisposable
         msg[1] = buttons;
         BinaryPrimitives.WriteUInt16BigEndian(msg.AsSpan(2), (ushort)Math.Clamp(x, 0, Math.Max(0, Width - 1)));
         BinaryPrimitives.WriteUInt16BigEndian(msg.AsSpan(4), (ushort)Math.Clamp(y, 0, Math.Max(0, Height - 1)));
+        return SafeWrite(msg);
+    }
+
+    /// <summary>Asks the guest to change its display resolution (SetDesktopSize). Only works when <see cref="CanResize"/>.</summary>
+    public Task RequestDesktopSizeAsync(int width, int height)
+    {
+        var msg = new byte[8 + 16];
+        msg[0] = 251;
+        BinaryPrimitives.WriteUInt16BigEndian(msg.AsSpan(2), (ushort)Math.Clamp(width, 320, 8192));
+        BinaryPrimitives.WriteUInt16BigEndian(msg.AsSpan(4), (ushort)Math.Clamp(height, 200, 8192));
+        msg[6] = 1; // one screen
+        BinaryPrimitives.WriteUInt32BigEndian(msg.AsSpan(8), _screenId);
+        BinaryPrimitives.WriteUInt16BigEndian(msg.AsSpan(16), (ushort)Math.Clamp(width, 320, 8192));
+        BinaryPrimitives.WriteUInt16BigEndian(msg.AsSpan(18), (ushort)Math.Clamp(height, 200, 8192));
+        BinaryPrimitives.WriteUInt32BigEndian(msg.AsSpan(20), _screenFlags);
         return SafeWrite(msg);
     }
 

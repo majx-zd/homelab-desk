@@ -19,6 +19,10 @@ public sealed class VncView : Control
     public static readonly StyledProperty<bool> ScaleToFitProperty =
         AvaloniaProperty.Register<VncView, bool>(nameof(ScaleToFit), true);
 
+    /// <summary>With <see cref="ScaleToFit"/>: fill the whole area instead of keeping the remote screen's shape.</summary>
+    public static readonly StyledProperty<bool> StretchProperty =
+        AvaloniaProperty.Register<VncView, bool>(nameof(Stretch));
+
     private WriteableBitmap? _bitmap;
     private int _pendingBlit;
     private readonly Dictionary<Key, uint> _heldKeys = new();
@@ -27,7 +31,7 @@ public sealed class VncView : Control
     static VncView()
     {
         FocusableProperty.OverrideDefaultValue<VncView>(true);
-        AffectsRender<VncView>(ScaleToFitProperty);
+        AffectsRender<VncView>(ScaleToFitProperty, StretchProperty);
         AffectsMeasure<VncView>(ScaleToFitProperty);
     }
 
@@ -39,6 +43,7 @@ public sealed class VncView : Control
 
     public RfbClient? Client { get => GetValue(ClientProperty); set => SetValue(ClientProperty, value); }
     public bool ScaleToFit { get => GetValue(ScaleToFitProperty); set => SetValue(ScaleToFitProperty, value); }
+    public bool Stretch { get => GetValue(StretchProperty); set => SetValue(StretchProperty, value); }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
@@ -110,7 +115,11 @@ public sealed class VncView : Control
             return;
 
         double bw = _bitmap.PixelSize.Width, bh = _bitmap.PixelSize.Height;
-        if (ScaleToFit)
+        if (ScaleToFit && Stretch)
+        {
+            _dest = new Rect(Bounds.Size);
+        }
+        else if (ScaleToFit)
         {
             var scale = Math.Min(Bounds.Width / bw, Bounds.Height / bh);
             if (scale <= 0 || double.IsNaN(scale)) return;

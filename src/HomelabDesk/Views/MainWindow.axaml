@@ -600,18 +600,55 @@
                     <StackPanel>
                       <TextBlock Classes="label" Text="NETWORK" />
                       <TextBlock Classes="big" FontSize="15" Text="{Binding SelectedItem.NetText}" />
+                      <TextBlock Classes="muted" FontSize="11" Text="{Binding SelectedItem.NetTotalText}" />
                       <c:SparkChart Height="48" Margin="0,8,0,0" Values="{Binding SelectedItem.NetInHistory}" Values2="{Binding SelectedItem.NetOutHistory}" Stroke="#81C784" Stroke2="#FFB74D" />
                     </StackPanel>
                   </Border>
+                  <Border Classes="card" IsVisible="{Binding SelectedItem.IsGuest}">
+                    <StackPanel>
+                      <TextBlock Classes="label" Text="DISK I/O" />
+                      <TextBlock Classes="big" FontSize="15" Text="{Binding SelectedItem.DiskIoText}" />
+                      <TextBlock Classes="muted" FontSize="11" Text="{Binding SelectedItem.DiskIoTotalText}" />
+                      <c:SparkChart Height="48" Margin="0,8,0,0" Values="{Binding SelectedItem.DiskReadHistory}" Values2="{Binding SelectedItem.DiskWriteHistory}" Stroke="#BA68C8" Stroke2="#FFD54F" />
+                    </StackPanel>
+                  </Border>
+                  <Border Classes="card" IsVisible="{Binding HasHostCard}">
+                    <StackPanel>
+                      <TextBlock Classes="label" Text="{Binding HostLabel}" Foreground="#EF5350" />
+                      <TextBlock Classes="big" FontSize="15" Text="{Binding HostValue}" />
+                      <TextBlock Classes="muted" FontSize="11" Text="{Binding HostSub}" TextWrapping="Wrap" />
+                      <c:SparkChart Height="48" Margin="0,8,0,0" Maximum="100" Values="{Binding HostHistory}" Stroke="#EF5350" />
+                    </StackPanel>
+                  </Border>
                 </WrapPanel>
+
+                <TextBlock Classes="label" Text="LAST HOUR" Margin="0,4,0,0" IsVisible="{Binding HasHourCards}" />
+                <TextBlock Classes="muted" Text="{Binding HourMessage}" IsVisible="{Binding HourMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <ItemsControl ItemsSource="{Binding HourCards}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:HistoryCard">
+                      <Border Classes="card">
+                        <StackPanel>
+                          <TextBlock Classes="label" Text="{Binding Title}" Foreground="{Binding Stroke}" />
+                          <TextBlock Classes="big" FontSize="15" Text="{Binding Value}" />
+                          <TextBlock Classes="muted" FontSize="11" Text="{Binding Sub}" />
+                          <c:SparkChart Height="56" Margin="0,8,0,0" Maximum="{Binding Max}" Capacity="{Binding Capacity}" Values="{Binding Values}" Values2="{Binding Values2}" Stroke="{Binding Stroke}" Stroke2="{Binding Stroke2}" />
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
 
                 <!-- key/value info -->
                 <Border Classes="panel" Padding="14,10" Margin="0,0,10,10">
                   <ItemsControl ItemsSource="{Binding Info}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="api:KeyValueEntry">
-                        <Grid ColumnDefinitions="160,*" Margin="0,3">
-                          <TextBlock Text="{Binding Key}" Classes="muted" />
+                        <Grid ColumnDefinitions="210,*" Margin="0,3">
+                          <TextBlock Text="{Binding Key}" Classes="muted" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Key}" Margin="0,0,8,0" />
                           <SelectableTextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" />
                         </Grid>
                       </DataTemplate>
@@ -670,14 +707,17 @@
                   </DropDownButton.Flyout>
                 </DropDownButton>
                 <Button Classes="tool" Content="Type clipboard" ToolTip.Tip="Types the text on your clipboard into the console, key by key" Command="{Binding TypeClipboardCommand}" IsEnabled="{Binding IsVncConnected}" IsVisible="{Binding !IsTerminalConnected}" />
-                <ToggleButton Classes="tool" Content="Scale to fit" IsChecked="{Binding ConsoleScaleToFit}" Margin="0,0,6,0" IsVisible="{Binding !IsTerminalConnected}" />
+                <ComboBox ItemsSource="{x:Static vm:MainViewModel.ResolutionChoices}" SelectedIndex="{Binding ConsoleResolution}" IsVisible="{Binding ShowResolution}" Margin="0,0,6,0" VerticalAlignment="Center" MaxDropDownHeight="520"
+                          ToolTip.Tip="Asks the VM to switch its display to this resolution (needs Display = VirtIO-GPU, or QXL with the guest tools). 'Match this window' follows the console size, 'Match my screen' uses your monitor's size." />
+                <ComboBox ItemsSource="{x:Static vm:MainViewModel.ViewChoices}" SelectedIndex="{Binding ConsoleView}" IsVisible="{Binding !IsTerminalConnected}" Margin="0,0,6,0" VerticalAlignment="Center"
+                          ToolTip.Tip="How the picture is shown here: scaled to fit with black bars, stretched to fill, or 1:1 with scroll bars." />
                 <Button Classes="tool" Content="⤢ Full screen" Click="OnFullScreen" IsEnabled="{Binding IsVncConnected}" IsVisible="{Binding !IsTerminalConnected}" />
                 <TextBlock Text="{Binding ConsoleStatus}" Classes="muted" VerticalAlignment="Center" Margin="10,0" />
               </WrapPanel>
               <Border Classes="panel" ClipToBounds="True">
                 <Panel>
-                  <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" IsVisible="{Binding !IsTerminalConnected}">
-                    <c:VncView x:Name="Vnc" Client="{Binding ConsoleClient}" ScaleToFit="{Binding ConsoleScaleToFit}" />
+                  <ScrollViewer x:Name="VncScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" IsVisible="{Binding !IsTerminalConnected}">
+                    <c:VncView x:Name="Vnc" Client="{Binding ConsoleClient}" ScaleToFit="{Binding ConsoleScaleToFit}" Stretch="{Binding ConsoleStretch}" />
                   </ScrollViewer>
                   <t:TerminalView x:Name="Term" Session="{Binding TerminalSession}" IsVisible="{Binding IsTerminalConnected}" />
                 </Panel>

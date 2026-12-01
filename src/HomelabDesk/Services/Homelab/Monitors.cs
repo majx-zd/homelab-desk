@@ -412,8 +412,6 @@ public sealed class ExporterMonitor : IServiceMonitor
     private readonly ServiceConfig _c;
     private readonly HttpClient _http;
     private (double idle, double total, double rx, double tx, DateTime at)? _last;
-    private static readonly Regex Line = new(@"^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{([^}]*)\})?\s+(\S+)", RegexOptions.Compiled);
-    private static readonly Regex Label = new(@"(\w+)=""((?:[^""\\]|\\.)*)""", RegexOptions.Compiled);
 
     private readonly string? _secret;
     private WmiMonitor? _wmi;
@@ -438,22 +436,8 @@ public sealed class ExporterMonitor : IServiceMonitor
 
     private sealed record Sample(string Name, Dictionary<string, string> Labels, double Value);
 
-    private static List<Sample> Parse(string text)
-    {
-        var list = new List<Sample>();
-        foreach (var raw in text.Split('\n'))
-        {
-            if (raw.Length == 0 || raw[0] == '#') continue;
-            var m = Line.Match(raw);
-            if (!m.Success) continue;
-            if (!double.TryParse(m.Groups[4].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) continue;
-            var labels = new Dictionary<string, string>();
-            if (m.Groups[3].Success)
-                foreach (Match l in Label.Matches(m.Groups[3].Value)) labels[l.Groups[1].Value] = l.Groups[2].Value;
-            list.Add(new Sample(m.Groups[1].Value, labels, v));
-        }
-        return list;
-    }
+    private static List<Sample> Parse(string text) =>
+        Hardware.Prometheus.Parse(text).Select(p => new Sample(p.Name, p.Labels, p.Value)).ToList();
 
     public async Task<ServiceSnapshot> PollAsync(CancellationToken ct)
     {
@@ -476,12 +460,28 @@ public sealed class ExporterMonitor : IServiceMonitor
             }
             var samples = Parse(text);
             var isWindows = samples.Any(x => x.Name.StartsWith("windows_"));
-            return isWindows ? Windows(samples) : Linux(samples);
+            var snap = isWindows ? Windows(samples) : Linux(samples);
+            AddSensors(snap, Hardware.SensorData.FromSamples(samples.Select(x => new Hardware.PromSample(x.Name, x.Labels, x.Value)).ToList()));
+            return snap;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             return ServiceSnapshot.Down(MonitorFactory.Describe(ex));
         }
+    }
+
+    /// <summary>Temperatures, clocks and fans when the exporter has them (node_exporter hwmon, windows_exporter thermalzone).</summary>
+    private static void AddSensors(ServiceSnapshot snap, Hardware.SensorData d)
+    {
+        if (d.IsEmpty) return;
+        if (d.CpuTemp is { } ct) snap.Rows.Add(new TileRow("CPU temperature", ct.Text, Math.Min(100, ct.Celsius), group: "Sensors"));
+        if (d.ClockText.Length > 0) snap.Rows.Add(new TileRow("CPU clock", d.ClockText, group: "Sensors"));
+        foreach (var t in d.Temps.Where(t => !ReferenceEquals(t, d.CpuTemp)).Take(8))
+            snap.Rows.Add(new TileRow(t.Group == "Disk" ? $"Disk {t.Label}" : t.Label, t.Text, Math.Min(100, t.Celsius), group: "Sensors"));
+        foreach (var f in d.Fans.Take(4))
+            snap.Rows.Add(new TileRow($"Fan {f.Label}", $"{f.Rpm:0} rpm", group: "Sensors"));
+        foreach (var hot in d.Temps.Where(t => t.IsHot))
+            snap.Problem(ServiceStatus.Warning, $"{hot.Label} is {hot.Text}");
     }
 
     private static double Sum(List<Sample> s, string name, Func<Sample, bool>? where = null) =>

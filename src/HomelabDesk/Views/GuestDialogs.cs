@@ -24,6 +24,17 @@ public static class GuestDialogs
 
     private sealed record Opt(string Value, string Text) { public override string ToString() => Text; }
 
+    /// <summary>VM display types. VirtIO-GPU (and QXL with guest tools) let the console change the guest resolution.</summary>
+    private static Opt[] DisplayOptions() => new[]
+    {
+        new Opt("", "Default (standard VGA)"),
+        new Opt("virtio", "VirtIO-GPU (resizable from the console)"),
+        new Opt("qxl", "SPICE / QXL (resizable with guest tools)"),
+        new Opt("std", "Standard VGA"),
+        new Opt("vmware", "VMware compatible"),
+        new Opt("serial0", "Serial terminal (no screen)"),
+    };
+
     private static async Task<List<NodeStorage>> Storages(ProxmoxClient api, string node, string content)
     {
         try { return await api.GetNodeStoragesAsync(node, content); } catch { return new(); }
@@ -68,6 +79,8 @@ public static class GuestDialogs
         var size = FormDialog.Number(32, 1, 65536, 8);
         var bridge = new ComboBox { HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
         var agent = FormDialog.Check("QEMU guest agent (install qemu-guest-agent in the VM)", true);
+        var display = FormDialog.Combo(DisplayOptions());
+        display.SelectedIndex = 1;
         var start = FormDialog.Check("Start after creating");
 
         f.Row("Node", node);
@@ -85,6 +98,7 @@ public static class GuestDialogs
         f.Row("Disk storage", storage);
         f.Row("Disk size (GiB)", size);
         f.Row("Network bridge", bridge);
+        f.Row("Display", display, "VirtIO-GPU lets you pick the resolution from the console (Linux guests, Windows with the VirtIO GPU driver).");
         f.Add(agent);
         f.Add(start);
 
@@ -131,6 +145,7 @@ public static class GuestDialogs
         if (uefi) { form["machine"] = "q35"; form["efidisk0"] = $"{st}:1,efitype=4m,pre-enrolled-keys=1"; }
         if (osv == "win11") form["tpmstate0"] = $"{st}:1,version=v2.0";
         if (agent.IsChecked == true) form["agent"] = "1";
+        if (display.SelectedItem is Opt { Value.Length: > 0 } dv) form["vga"] = dv.Value;
         if (start.IsChecked == true) form["start"] = "1";
         return new GuestOperation($"Create VM {form["vmid"]}", () => api.CreateGuestAsync(n, "qemu", form));
     }
@@ -468,6 +483,9 @@ public static class GuestDialogs
         var netKey = cfg.Keys.Where(k => Regex.IsMatch(k, @"^net\d+$")).OrderBy(k => k).FirstOrDefault();
         var curBridge = netKey is null ? null : Regex.Match(C(netKey), @"bridge=([^,]+)").Groups[1].Value;
         var bridge = FormDialog.Combo(bridges, curBridge);
+        var displayOpts = DisplayOptions();
+        var curVga = C("vga").Split(',')[0];
+        var display = FormDialog.Combo(displayOpts, displayOpts.FirstOrDefault(o => o.Value == curVga) ?? displayOpts[0]);
         ComboBox? iso = null;
         var cdKey = cfg.Keys.FirstOrDefault(k => C(k).Contains("media=cdrom"));
 
@@ -479,7 +497,12 @@ public static class GuestDialogs
         if (g.IsQemu) f.Row("Min. memory (MiB)", balloon, "Ballooning: the VM can give memory back down to this. Set it equal to Memory to turn ballooning off, 0 to disable the balloon device.");
         else f.Row("Swap (MiB)", swap);
         f.Add(onboot);
-        if (g.IsQemu) f.Add(agent);
+        if (g.IsQemu)
+        {
+            f.Add(agent);
+            f.Header("Display");
+            f.Row("Graphics", display, "Pick VirtIO-GPU to change the VM's resolution from the console. Takes effect after the VM is stopped and started.");
+        }
 
         if (g.IsQemu && cdKey is not null)
         {
@@ -534,6 +557,11 @@ public static class GuestDialogs
             else Put("balloon", bal.ToString());
             var wasAgent = C("agent").StartsWith("1") || C("agent").Contains("enabled=1");
             if (wasAgent != (agent.IsChecked == true)) set["agent"] = agent.IsChecked == true ? "1" : "0";
+            if (display.SelectedItem is Opt d && d.Value != curVga)
+            {
+                if (d.Value.Length == 0) set["delete"] = set.TryGetValue("delete", out var del) ? del + ",vga" : "vga";
+                else set["vga"] = d.Value;
+            }
             if (iso is not null && cdKey is not null)
                 Put(cdKey, iso.SelectedItem is StorageItem si ? $"{si.VolId},media=cdrom" : "none,media=cdrom");
         }

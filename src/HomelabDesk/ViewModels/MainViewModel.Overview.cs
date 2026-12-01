@@ -301,6 +301,9 @@ public partial class MainViewModel
                 rows.Add(new TileRow("Refresh interval", $"{_settings.RefreshSeconds}s"));
                 break;
             }
+            case "sensors" or "hardware" or "disks":
+                FillHardwareTile(t, rows, s, c.Nodes);
+                break;
         }
         t.SetRows(rows);
     }

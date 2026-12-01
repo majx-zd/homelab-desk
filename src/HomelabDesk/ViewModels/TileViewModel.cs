@@ -124,6 +124,9 @@ public static class Tiles
         new TileDefinition("top-mem", "Top memory", "The five guests using the most RAM", Ram, Color.FromRgb(0x4D, 0xD0, 0xE1)),
         new TileDefinition("load", "Load & health", "Load average, swap and root disk per node", Gauge, Color.FromRgb(0xFF, 0xD5, 0x4F)),
         new TileDefinition("tasks", "Tasks", "Running and failed tasks plus the latest activity", List, Color.FromRgb(0xBA, 0x68, 0xC8)),
+        new TileDefinition("sensors", "Temperatures", "CPU, disk and board temperatures, CPU clocks and fans (needs node_exporter on the node)", Fire, Color.FromRgb(0xEF, 0x53, 0x50)),
+        new TileDefinition("hardware", "Hardware", "CPU model, cores, clock, RAM, boot mode, GPUs, network and storage controllers", Cpu, Color.FromRgb(0x26, 0xA6, 0x9A)),
+        new TileDefinition("disks", "Disks", "Physical disks with SMART health, temperature and SSD wear", Controls.Icons.Storage, Color.FromRgb(0xA1, 0x88, 0x7F), true, true),
         new TileDefinition("info", "Cluster info", "Proxmox version, server and login", Info, Color.FromRgb(0x90, 0xA4, 0xAE), false),
     };
 

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace ProxmoxDesk.Api;
@@ -81,6 +82,8 @@ public sealed class NodeStatus
     [JsonPropertyName("memory")] public UsageInfo? Memory { get; set; }
     [JsonPropertyName("swap")] public UsageInfo? Swap { get; set; }
     [JsonPropertyName("rootfs")] public UsageInfo? RootFs { get; set; }
+    [JsonPropertyName("boot-info")] public BootInfo? BootInfo { get; set; }
+    [JsonPropertyName("current-kernel")] public JsonElement CurrentKernel { get; set; }
 }
 
 public sealed class CpuInfo
@@ -89,6 +92,60 @@ public sealed class CpuInfo
     [JsonPropertyName("cpus")] public int Cpus { get; set; }
     [JsonPropertyName("sockets")] public int Sockets { get; set; }
     [JsonPropertyName("cores")] public int Cores { get; set; }
+    /// <summary>Clock in MHz as text, e.g. "3600.000" (the nominal/last-read clock, not live per core).</summary>
+    [JsonPropertyName("mhz")] public string? Mhz { get; set; }
+}
+
+public sealed class BootInfo
+{
+    [JsonPropertyName("mode")] public string? Mode { get; set; }
+    [JsonPropertyName("secureboot")] public int? SecureBoot { get; set; }
+}
+
+/// <summary>A physical disk from nodes/{node}/disks/list.</summary>
+public sealed class NodeDisk
+{
+    [JsonPropertyName("devpath")] public string DevPath { get; set; } = "";
+    [JsonPropertyName("model")] public string? Model { get; set; }
+    [JsonPropertyName("vendor")] public string? Vendor { get; set; }
+    [JsonPropertyName("serial")] public string? Serial { get; set; }
+    [JsonPropertyName("size")] public long Size { get; set; }
+    [JsonPropertyName("type")] public string? Type { get; set; }
+    [JsonPropertyName("health")] public string? Health { get; set; }
+    [JsonPropertyName("wearout")] public JsonElement Wearout { get; set; }
+    [JsonPropertyName("rpm")] public JsonElement Rpm { get; set; }
+    [JsonPropertyName("used")] public string? Used { get; set; }
+
+    /// <summary>Life left in percent (Proxmox "wearout"), null when unknown.</summary>
+    public int? LifeLeft => Wearout.ValueKind == JsonValueKind.Number ? Wearout.GetInt32()
+        : Wearout.ValueKind == JsonValueKind.String && int.TryParse(Wearout.GetString(), out var w) ? w : null;
+    public int? RpmValue => Rpm.ValueKind == JsonValueKind.Number ? Rpm.GetInt32() : null;
+    public string Name => DevPath.Replace("/dev/", "");
+}
+
+/// <summary>A PCI device from nodes/{node}/hardware/pci.</summary>
+public sealed class PciDevice
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("class")] public string? Class { get; set; }
+    [JsonPropertyName("vendor_name")] public string? VendorName { get; set; }
+    [JsonPropertyName("device_name")] public string? DeviceName { get; set; }
+    [JsonPropertyName("subsystem_device_name")] public string? SubsystemName { get; set; }
+
+    /// <summary>GPU, NIC, Storage, USB … from the PCI class code.</summary>
+    public string Kind => (Class ?? "").Replace("0x", "") switch
+    {
+        var c when c.StartsWith("03") => "GPU",
+        var c when c.StartsWith("02") => "Network",
+        var c when c.StartsWith("01") => "Storage",
+        var c when c.StartsWith("0c03") => "USB",
+        var c when c.StartsWith("04") => "Audio",
+        _ => "Other",
+    };
+    public string Text => $"{ShortVendor(VendorName)} {DeviceName}".Trim();
+
+    private static string ShortVendor(string? v) => System.Text.RegularExpressions.Regex.Replace(v ?? "",
+        @"\s*(,?\s*Inc\.?|Corporation|Corp\.?|Co\.?,? Ltd\.?|Technologies|Technology|Electronics|Semiconductor|Limited|\[AMD/ATI\]|\[AMD\])", "").Trim();
 }
 
 public sealed class UsageInfo

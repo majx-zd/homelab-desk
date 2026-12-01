@@ -11,8 +11,8 @@ public enum ResourceKind { Datacenter, Node, Qemu, Lxc, Storage }
 public sealed class ResourceViewModel : ObservableObject
 {
     private const int HistoryLength = 60;
-    private readonly List<double> _cpuHist = new(), _memHist = new(), _netInHist = new(), _netOutHist = new();
-    private long _lastNetIn = -1, _lastNetOut = -1;
+    private readonly List<double> _cpuHist = new(), _memHist = new(), _netInHist = new(), _netOutHist = new(), _rdHist = new(), _wrHist = new();
+    private long _lastNetIn = -1, _lastNetOut = -1, _lastRd = -1, _lastWr = -1;
     private DateTime _lastSample;
 
     public ResourceViewModel(string id, ResourceKind kind)
@@ -41,6 +41,13 @@ public sealed class ResourceViewModel : ObservableObject
     public long Uptime { get; private set; }
     public double NetInRate { get; private set; }
     public double NetOutRate { get; private set; }
+    public double DiskReadRate { get; private set; }
+    public double DiskWriteRate { get; private set; }
+    /// <summary>Totals since the guest started (Proxmox counters).</summary>
+    public long NetInTotal { get; private set; }
+    public long NetOutTotal { get; private set; }
+    public long DiskReadTotal { get; private set; }
+    public long DiskWriteTotal { get; private set; }
     public bool IsTemplate { get; private set; }
     public string? Tags { get; private set; }
     public string? Lock { get; private set; }
@@ -54,6 +61,8 @@ public sealed class ResourceViewModel : ObservableObject
     public double[] MemHistory { get; private set; } = Array.Empty<double>();
     public double[] NetInHistory { get; private set; } = Array.Empty<double>();
     public double[] NetOutHistory { get; private set; } = Array.Empty<double>();
+    public double[] DiskReadHistory { get; private set; } = Array.Empty<double>();
+    public double[] DiskWriteHistory { get; private set; } = Array.Empty<double>();
 
     // ---- kind helpers
     public bool IsDatacenter => Kind == ResourceKind.Datacenter;
@@ -120,6 +129,9 @@ public sealed class ResourceViewModel : ObservableObject
         : IsQemu && Disk == 0 ? $"{Format.Bytes(MaxDisk)} allocated" // QEMU reports no usage without the guest agent
         : $"{Format.Bytes(Disk)} / {Format.Bytes(MaxDisk)}";
     public string NetText => $"↓ {Format.Rate(NetInRate)}   ↑ {Format.Rate(NetOutRate)}";
+    public string NetTotalText => IsRunning ? $"In {Format.Bytes(NetInTotal)} · out {Format.Bytes(NetOutTotal)} since start" : "Not running";
+    public string DiskIoText => $"R {Format.Rate(DiskReadRate)}   W {Format.Rate(DiskWriteRate)}";
+    public string DiskIoTotalText => IsRunning ? $"Read {Format.Bytes(DiskReadTotal)} · written {Format.Bytes(DiskWriteTotal)} since start" : "Not running";
     public string UptimeText => Uptime > 0 ? Format.Duration(Uptime) : "–";
     public string CpuShort => IsRunning ? $"{CpuPercent:0.0}%" : "";
     public string MemShort => IsRunning || IsStorage ? $"{MemPercent:0}%" : "";
@@ -178,8 +190,20 @@ public sealed class ResourceViewModel : ObservableObject
                 NetOutRate = Math.Max(0, (r.NetOut - _lastNetOut) / dt);
             }
         }
+        if (_lastRd >= 0 && _lastSample != default)
+        {
+            var dt = (now - _lastSample).TotalSeconds;
+            if (dt > 0.2)
+            {
+                DiskReadRate = Math.Max(0, (r.DiskRead - _lastRd) / dt);
+                DiskWriteRate = Math.Max(0, (r.DiskWrite - _lastWr) / dt);
+            }
+        }
         _lastNetIn = r.NetIn;
         _lastNetOut = r.NetOut;
+        _lastRd = r.DiskRead;
+        _lastWr = r.DiskWrite;
+        NetInTotal = r.NetIn; NetOutTotal = r.NetOut; DiskReadTotal = r.DiskRead; DiskWriteTotal = r.DiskWrite;
         _lastSample = now;
 
         PushHistory();
@@ -204,6 +228,10 @@ public sealed class ResourceViewModel : ObservableObject
         Push(_memHist, MaxMem > 0 ? (double)Mem / MaxMem : 0);
         Push(_netInHist, NetInRate);
         Push(_netOutHist, NetOutRate);
+        Push(_rdHist, DiskReadRate);
+        Push(_wrHist, DiskWriteRate);
+        DiskReadHistory = _rdHist.ToArray();
+        DiskWriteHistory = _wrHist.ToArray();
         CpuHistory = _cpuHist.ToArray();
         MemHistory = _memHist.ToArray();
         NetInHistory = _netInHist.ToArray();

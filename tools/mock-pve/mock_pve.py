@@ -22,6 +22,8 @@ TICKET = "PVE:root@pam:65F00000::mockticket"
 CSRF = "65F00000:mockcsrf"
 VNC_TICKET = "PVEVNC:65F00000::mockvncticket"
 START = time.time()
+# node addresses in cluster/status: loopback so the fake node_exporter (port 9100) is reachable for both nodes
+NODE_IPS = {"pve1": os.environ.get("PVE1_IP", "127.0.0.1"), "pve2": os.environ.get("PVE2_IP", "127.0.0.2")}
 
 nodes = {
     "pve1": dict(maxcpu=16, maxmem=64 * 2**30, maxdisk=100 * 2**30, status="online"),
@@ -75,8 +77,8 @@ async def version(_):
 
 async def cluster_status(_):
     return ok([{"type": "cluster", "name": "homelab", "nodes": 2},
-               {"type": "node", "name": "pve1", "ip": "192.168.1.11", "online": 1, "local": 1},
-               {"type": "node", "name": "pve2", "ip": "192.168.1.12", "online": 1}])
+               {"type": "node", "name": "pve1", "ip": NODE_IPS["pve1"], "online": 1, "local": 1},
+               {"type": "node", "name": "pve2", "ip": NODE_IPS["pve2"], "online": 1}])
 
 
 async def lxc_interfaces(request):
@@ -113,11 +115,12 @@ async def resources(_):
         running = g["status"] == "running"
         if running:
             g["netin"] += random.randint(20_000, 2_000_000); g["netout"] += random.randint(5_000, 600_000)
+            g["dr"] = g.get("dr", 0) + random.randint(0, 8_000_000); g["dw"] = g.get("dw", 0) + random.randint(100_000, 3_000_000)
         out.append(dict(id=f"{g['type']}/{vid}", type=g["type"], vmid=vid, node=g["node"], name=g["name"], status=g["status"],
                         cpu=wobble(0.25, 0.2) if running else 0, maxcpu=g["maxcpu"],
                         mem=int(g["maxmem"] * wobble(0.55, 0.05)) if running else 0, maxmem=g["maxmem"],
                         disk=0 if g["type"] == "qemu" else int(g["maxdisk"] * 0.4), maxdisk=g["maxdisk"],
-                        netin=g["netin"], netout=g["netout"], uptime=int(time.time() - g["started"]) if running else 0,
+                        netin=g["netin"], netout=g["netout"], diskread=g.setdefault("dr", 0), diskwrite=g.setdefault("dw", 0), uptime=int(time.time() - g["started"]) if running else 0,
                         template=g.get("template", 0), tags=g.get("tags")))
     for n in nodes:
         out.append(dict(id=f"storage/{n}/local", type="storage", node=n, storage="local", status="available", plugintype="dir",
@@ -136,7 +139,9 @@ async def cluster_tasks(_):
 async def node_status(request):
     n = request.match_info["node"]; d = nodes[n]
     return ok(dict(pveversion="pve-manager/8.3.2/mock", kversion="Linux 6.8.12-5-pve", uptime=1234567,
-                   cpuinfo=dict(model="AMD Ryzen 9 7950X 16-Core Processor", cpus=d["maxcpu"], sockets=1, cores=d["maxcpu"]),
+                   cpuinfo=dict(model="AMD Ryzen 9 7950X 16-Core Processor" if n == "pve1" else "Intel(R) Core(TM) i5-12500 CPU @ 3.00GHz",
+                                cpus=d["maxcpu"], sockets=1, cores=d["maxcpu"] // 2, mhz="4500.000" if n == "pve1" else "3000.000"),
+                   **{"boot-info": dict(mode="efi", secureboot=1 if n == "pve1" else 0)},
                    loadavg=["0.42", "0.51", "0.48"], memory=dict(total=d["maxmem"], used=d["maxmem"] // 2, free=d["maxmem"] // 2),
                    swap=dict(total=8 * 2**30, used=0, free=8 * 2**30), rootfs=dict(total=d["maxdisk"], used=d["maxdisk"] // 3, free=0)))
 
@@ -270,8 +275,12 @@ async def vncwebsocket(request):
         await rd.read(1)                                # ClientInit
         name = (f"VM {vid} ({guests[vid]['name']})" if vid else f"root@{request.match_info['node']} shell").encode()
         pf = struct.pack(">BBBBHHHBBB3x", 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
-        await send(struct.pack(">HH", W, H) + pf + struct.pack(">I", len(name)) + name)
-        first = True; frame = 0; typed = []; enc = Encoder([])
+        w_, h_ = W, H
+        await send(struct.pack(">HH", w_, h_) + pf + struct.pack(">I", len(name)) + name)
+        first = True; frame = 0; typed = []; enc = Encoder([]); ext_pending = None
+        def ext_rect(reason, status):
+            # ExtendedDesktopSize: one screen, id 1
+            return struct.pack(">HHHHi", reason, status, w_, h_, -308) + struct.pack(">B3x", 1) + struct.pack(">IHHHHI", 1, 0, 0, w_, h_, 0)
         while True:
             t = (await rd.read(1))[0]
             if t == 0: await rd.read(19)
@@ -279,10 +288,23 @@ async def vncwebsocket(request):
                 n = struct.unpack(">xH", await rd.read(3))[0]
                 enc = Encoder(list(struct.unpack(">%di" % n, await rd.read(4 * n))))
                 print(f"[vnc {vid}] client encodings {enc.encodings} -> using {enc.name}", flush=True)
+                # VMs with a VirtIO-GPU display can be resized; VM 102 keeps a fixed size to show the fallback message
+                if -308 in enc.encodings and vid and vid != 102: ext_pending = (0, 0)
+            elif t == 251:
+                nw, nh, ns = struct.unpack(">xHHBx", await rd.read(7)); await rd.read(16 * ns)
+                print(f"[vnc {vid}] SetDesktopSize {nw}x{nh}", flush=True)
+                if 640 <= nw <= 5120 and 400 <= nh <= 2880:
+                    w_, h_ = nw, nh; ext_pending = (1, 0); first = True
+                else:
+                    ext_pending = (1, 3)
             elif t == 3:
                 inc, x, y, w, h = struct.unpack(">BHHHH", await rd.read(9))
+                if ext_pending is not None:
+                    await send(struct.pack(">BxH", 0, 1) + ext_rect(*ext_pending)); ext_pending = None
+                    continue
                 if first:
-                    rects = [enc.solid(0, 0, W, H, (18, 22, 30))]
+                    rects = [enc.solid(0, 0, w_, h_, (18, 22, 30))]
+                    rects.append(enc.solid(w_ - 60, h_ - 60, 50, 50, (255, 213, 79)))   # corner marker shows the whole screen is drawn
                     colors = [(255, 138, 30), (79, 195, 247), (129, 199, 132), (255, 107, 107)]
                     for i, c in enumerate(colors): rects.append(enc.solid(80 + i * 220, 120, 180, 120, c))
                     rects.append(enc.solid(80, 300, 840, 4, (255, 138, 30)))
@@ -306,7 +328,7 @@ async def vncwebsocket(request):
                 mask, x, y = struct.unpack(">BHH", await rd.read(5))
                 if mask & 1:
                     print(f"[vnc {vid}] click {x},{y}", flush=True)
-                    x = min(x, W - 6); y = min(y, H - 6)
+                    x = min(x, w_ - 6); y = min(y, h_ - 6)
                     await send(struct.pack(">BxH", 0, 1) + enc.solid(x, y, 6, 6, (255, 255, 255)))
             elif t == 6:
                 n = struct.unpack(">xxxI", await rd.read(7))[0]; await rd.read(n)
@@ -819,7 +841,131 @@ async def ceph_mon(_):
                dict(name="pve2", host="pve2", addr="192.0.2.11:6789/0", quorum=1, ceph_version="18.2.4")])
 
 
+def rrd_points(kind, key):
+    now = int(time.time()) // 60 * 60; rnd = random.Random(hash(key) & 0xffff); out = []
+    for i in range(70):
+        t = now - (69 - i) * 60; wave = (1 + __import__("math").sin(i / 7)) / 2
+        if kind == "node":
+            d = nodes[key]
+            out.append(dict(time=t, cpu=0.1 + 0.25 * wave + rnd.uniform(0, 0.05), iowait=0.01 + 0.03 * rnd.random(), loadavg=0.4 + 2 * wave,
+                            memused=d["maxmem"] * (0.42 + 0.05 * wave), memtotal=d["maxmem"], netin=2e6 * wave + rnd.uniform(0, 5e5), netout=6e5 * wave + rnd.uniform(0, 2e5),
+                            maxcpu=d["maxcpu"]))
+        else:
+            g = guests[key]; run = g["status"] == "running"
+            out.append(dict(time=t, cpu=(0.05 + 0.5 * wave * rnd.random()) if run else 0, maxcpu=g["maxcpu"], mem=g["maxmem"] * (0.5 + 0.1 * wave) if run else 0,
+                            maxmem=g["maxmem"], netin=(1e6 * wave + rnd.uniform(0, 3e5)) if run else 0, netout=(3e5 * wave) if run else 0,
+                            diskread=(4e6 * rnd.random() ** 3) if run else 0, diskwrite=(1.5e6 * wave) if run else 0, disk=0, maxdisk=g["maxdisk"]))
+    return out
+
+
+async def node_rrd(request): return ok(rrd_points("node", request.match_info["node"]))
+async def guest_rrd(request): return ok(rrd_points("guest", int(request.match_info["vmid"])))
+
+
+DISKS = {
+    "pve1": [dict(devpath="/dev/nvme0n1", model="Samsung SSD 990 PRO 2TB", serial="S7HENX0W123456", size=2000398934016, type="nvme", health="PASSED", wearout=97, rpm=0, used="ZFS"),
+             dict(devpath="/dev/nvme1n1", model="Samsung SSD 990 PRO 2TB", serial="S7HENX0W654321", size=2000398934016, type="nvme", health="PASSED", wearout=96, rpm=0, used="ZFS"),
+             dict(devpath="/dev/sda", model="WDC WD80EFZZ-68BTXN0", serial="WD-CA0000001", size=8001563222016, type="hdd", health="PASSED", wearout="N/A", rpm=5400, used="LVM")],
+    "pve2": [dict(devpath="/dev/sda", model="Crucial CT1000MX500SSD1", serial="2240E6000001", size=1000204886016, type="ssd", health="PASSED", wearout=12, rpm=0, used="LVM"),
+             dict(devpath="/dev/sdb", model="ST4000VN008-2DR166", serial="ZGY00001", size=4000787030016, type="hdd", health="FAILED", wearout="N/A", rpm=5980, used="ext4")],
+}
+
+
+async def node_disks(request): return ok(DISKS.get(request.match_info["node"], []))
+
+
+async def disk_smart(request):
+    dev = request.query.get("disk", ""); node = request.match_info["node"]
+    d = next((x for x in DISKS.get(node, []) if x["devpath"] == dev), None)
+    if d is None: return web.json_response({"data": None}, status=500, reason="no such disk")
+    if d["type"] == "nvme":
+        return ok(dict(health=d["health"], type="text", text=f"SMART/Health Information (NVMe Log 0x02)\nCritical Warning:                   0x00\nTemperature:                        {41 + int(dev[-3])*3} Celsius\nAvailable Spare:                    100%\nPercentage Used:                    {100 - d['wearout']}%\nPower On Hours:                     6,123\n"))
+    temp = 33 if d["type"] == "hdd" else 38
+    return ok(dict(health=d["health"], type="ata", attributes=[
+        dict(id=" 5", name="Reallocated_Sector_Ct", value=100, worst=100, threshold=10, raw="0" if d["health"] == "PASSED" else "1288"),
+        dict(id=" 9", name="Power_On_Hours", value=90, worst=90, threshold=0, raw="21456"),
+        dict(id="194", name="Temperature_Celsius", value=100 - temp, worst=50, threshold=0, raw=f"{temp} (Min/Max 18/49)")]))
+
+
+async def node_pci(request):
+    n = request.match_info["node"]
+    devs = [dict(id="0000:01:00.0", **{"class": "0x010802"}, vendor_name="Samsung Electronics Co Ltd", device_name="NVMe SSD Controller S4LV008[Pascal]"),
+            dict(id="0000:05:00.0", **{"class": "0x020000"}, vendor_name="Intel Corporation", device_name="Ethernet Controller I226-V"),
+            dict(id="0000:06:00.0", **{"class": "0x020000"}, vendor_name="Mellanox Technologies", device_name="MT27520 Family [ConnectX-3 Pro]")]
+    if n == "pve1": devs.append(dict(id="0000:03:00.0", **{"class": "0x030000"}, vendor_name="NVIDIA Corporation", device_name="AD106 [GeForce RTX 4060 Ti]"))
+    else: devs.append(dict(id="0000:00:02.0", **{"class": "0x030000"}, vendor_name="Intel Corporation", device_name="AlderLake-S GT1 [UHD Graphics 770]"))
+    return ok(devs)
+
+
+async def agent_cmd(request):
+    vid = int(request.match_info["vmid"]); cmd = request.match_info["cmd"]
+    if vid != 100 or guests[vid]["status"] != "running":
+        return web.json_response({"data": None}, status=500, reason="QEMU guest agent is not running")
+    if cmd == "get-osinfo":
+        return ok({"result": {"id": "debian", "name": "Debian GNU/Linux", "pretty-name": "Debian GNU/Linux 12 (bookworm)", "kernel-release": "6.1.0-28-amd64", "machine": "x86_64"}})
+    if cmd == "get-fsinfo":
+        return ok({"result": [
+            {"name": "sda1", "mountpoint": "/", "type": "ext4", "used-bytes": 21474836480, "total-bytes": 62277025792, "disk": []},
+            {"name": "sdb1", "mountpoint": "/var/lib/docker", "type": "xfs", "used-bytes": 91268055040, "total-bytes": 214748364800, "disk": []},
+            {"name": "sda15", "mountpoint": "/boot/efi", "type": "vfat", "used-bytes": 6291456, "total-bytes": 129718272, "disk": []}]})
+    return ok({"result": {}})
+
+
+# ---------------------------------------------------------------- fake node_exporter on :9100 (one per node address)
+
+def node_exporter_text(node):
+    amd = node == "pve1"; base = 52 if amd else 44; t = time.time()
+    lines = ['node_hwmon_chip_names{chip="pci0000:00_0000:00:18_3",chip_name="k10temp"} 1' if amd else 'node_hwmon_chip_names{chip="platform_coretemp_0",chip_name="coretemp"} 1',
+             'node_hwmon_chip_names{chip="nvme_nvme0",chip_name="nvme"} 1',
+             'node_hwmon_chip_names{chip="platform_nct6775_656",chip_name="nct6798"} 1']
+    cpu_chip = "pci0000:00_0000:00:18_3" if amd else "platform_coretemp_0"
+    if amd:
+        lines += [f'node_hwmon_temp_celsius{{chip="{cpu_chip}",sensor="temp1"}} {base + 6 * __import__("math").sin(t / 20) + random.uniform(-1, 1):.1f}',
+                  f'node_hwmon_sensor_label{{chip="{cpu_chip}",label="Tctl",sensor="temp1"}} 1',
+                  f'node_hwmon_temp_celsius{{chip="{cpu_chip}",sensor="temp3"}} {base - 8:.1f}',
+                  f'node_hwmon_sensor_label{{chip="{cpu_chip}",label="Tccd1",sensor="temp3"}} 1']
+    else:
+        lines += [f'node_hwmon_temp_celsius{{chip="{cpu_chip}",sensor="temp1"}} {base + 4 * __import__("math").sin(t / 25):.1f}',
+                  f'node_hwmon_sensor_label{{chip="{cpu_chip}",label="Package id 0",sensor="temp1"}} 1',
+                  f'node_hwmon_temp_crit_celsius{{chip="{cpu_chip}",sensor="temp1"}} 100',
+                  f'node_hwmon_temp_max_celsius{{chip="{cpu_chip}",sensor="temp1"}} 80']
+        for c in range(4):
+            lines += [f'node_hwmon_temp_celsius{{chip="{cpu_chip}",sensor="temp{c + 2}"}} {base - 2 + c:.1f}',
+                      f'node_hwmon_sensor_label{{chip="{cpu_chip}",label="Core {c}",sensor="temp{c + 2}"}} 1']
+    lines += ['node_hwmon_temp_celsius{chip="nvme_nvme0",sensor="temp1"} 41',
+              'node_hwmon_sensor_label{chip="nvme_nvme0",label="Composite",sensor="temp1"} 1',
+              'node_hwmon_temp_crit_celsius{chip="nvme_nvme0",sensor="temp1"} 84.85',
+              'node_hwmon_temp_celsius{chip="platform_nct6775_656",sensor="temp1"} 36',
+              'node_hwmon_sensor_label{chip="platform_nct6775_656",label="SYSTIN",sensor="temp1"} 1',
+              f'node_hwmon_fan_rpm{{chip="platform_nct6775_656",sensor="fan2"}} {random.randint(780, 830)}',
+              'node_hwmon_sensor_label{chip="platform_nct6775_656",label="CPU fan",sensor="fan2"} 1']
+    ncpu = nodes[node]["maxcpu"]
+    for c in range(ncpu):
+        lines.append(f'node_cpu_scaling_frequency_hertz{{cpu="{c}"}} {random.uniform(2.9e9, 5.4e9 if amd else 4.6e9):.0f}')
+        lines.append(f'node_cpu_scaling_frequency_max_hertz{{cpu="{c}"}} {5.7e9 if amd else 4.8e9:.0f}')
+    return "\n".join(lines) + "\n"
+
+
+async def node_exporter(request):
+    host = request.host.split(":")[0]
+    node = next((n for n, ip in NODE_IPS.items() if ip == host), "pve1")
+    return web.Response(text=node_exporter_text(node), content_type="text/plain")
+
+
+async def node_exporter_start(app):
+    ex = web.Application(); ex.router.add_get("/metrics", node_exporter)
+    runner = web.AppRunner(ex); await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", int(os.environ.get("NODE_EXPORTER_PORT", 9100))).start()
+    app["node_exporter"] = runner
+
+
 def add_manage_routes(r, p):
+    r.add_get(p + "/nodes/{node}/rrddata", node_rrd)
+    r.add_get(p + "/nodes/{node}/{type:qemu|lxc}/{vmid}/rrddata", guest_rrd)
+    r.add_get(p + "/nodes/{node}/disks/list", node_disks)
+    r.add_get(p + "/nodes/{node}/disks/smart", disk_smart)
+    r.add_get(p + "/nodes/{node}/hardware/pci", node_pci)
+    r.add_get(p + "/nodes/{node}/qemu/{vmid}/agent/{cmd}", agent_cmd)
     r.add_get(p + "/cluster/nextid", nextid)
     r.add_get(p + "/nodes/{node}/storage", node_storage)
     r.add_get(p + "/nodes/{node}/storage/{storage}/content", storage_content)
@@ -960,6 +1106,9 @@ async def win_metrics(_):
         'windows_logical_disk_size_bytes{volume="D:"} 8.0e+12',
         'windows_logical_disk_free_bytes{volume="D:"} 1.9e+12',
         'windows_logical_disk_size_bytes{volume="HarddiskVolume1"} 1.0e+08',
+        f'windows_thermalzone_temperature_celsius{{name="\\_TZ.CPUZ"}} {random.uniform(47, 53):.1f}',
+        f'windows_thermalzone_temperature_celsius{{name="\\_TZ.SYSZ"}} {random.uniform(33, 35):.1f}',
+        *[f'windows_cpu_core_frequency_mhz{{core="0,{c}"}} {random.uniform(2800, 4400):.0f}' for c in range(8)],
     ]
     return web.Response(text="\n".join(lines) + "\n", content_type="text/plain")
 
@@ -1173,6 +1322,7 @@ def make_app():
     r.add_get("/api/v2/tailnet/{tn}/devices", ts_devices)
     r.add_get("/api/v2/tailnet/{tn}/users", ts_users)
     app.on_startup.append(mt_api_start)
+    app.on_startup.append(node_exporter_start)
     return app
 
 

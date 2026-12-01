@@ -230,4 +230,65 @@ public sealed partial class ProxmoxClient
                     map[s] = e.TryGetProperty("value", out var v) && (v.ValueKind == JsonValueKind.True || v.ToString() == "1");
         return map;
     }
+
+    // ---------------------------------------------------------------- statistics and hardware
+
+    /// <summary>RRD history: path is "nodes/pve1" or "nodes/pve1/qemu/100"; timeframe hour|day|week|month|year.
+    /// Each point is a map of numbers (cpu, mem, netin, netout, diskread, diskwrite, iowait, loadavg …).</summary>
+    public async Task<List<Dictionary<string, double>>> GetRrdDataAsync(string path, string timeframe = "hour", CancellationToken ct = default)
+    {
+        var d = await SendAsync(HttpMethod.Get, $"{path}/rrddata", new Dictionary<string, string> { ["timeframe"] = timeframe, ["cf"] = "AVERAGE" }, ct);
+        var list = new List<Dictionary<string, double>>();
+        if (d.ValueKind != JsonValueKind.Array) return list;
+        foreach (var e in d.EnumerateArray())
+        {
+            var m = new Dictionary<string, double>();
+            foreach (var p in e.EnumerateObject())
+                if (p.Value.ValueKind == JsonValueKind.Number) m[p.Name] = p.Value.GetDouble();
+                else if (p.Value.ValueKind == JsonValueKind.String && double.TryParse(p.Value.GetString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v)) m[p.Name] = v;
+            list.Add(m);
+        }
+        return list.OrderBy(m => m.GetValueOrDefault("time")).ToList();
+    }
+
+    public async Task<List<NodeDisk>> GetNodeDisksAsync(string node, CancellationToken ct = default)
+        => ListOf<NodeDisk>(await SendAsync(HttpMethod.Get, $"nodes/{node}/disks/list", new Dictionary<string, string> { ["include-partitions"] = "0" }, ct));
+
+    /// <summary>SMART data for one disk: (health, temperature °C, power-on hours, extra lines).</summary>
+    public async Task<(string? Health, double? Temp, long? Hours)> GetDiskSmartAsync(string node, string devpath, CancellationToken ct = default)
+    {
+        var d = await SendAsync(HttpMethod.Get, $"nodes/{node}/disks/smart", new Dictionary<string, string> { ["disk"] = devpath, ["healthonly"] = "0" }, ct);
+        string? health = d.TryGetProperty("health", out var h) ? h.GetString() : null;
+        double? temp = null; long? hours = null;
+        if (d.TryGetProperty("attributes", out var attrs) && attrs.ValueKind == JsonValueKind.Array)
+            foreach (var a in attrs.EnumerateArray())
+            {
+                var name = a.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                var raw = a.TryGetProperty("raw", out var r) ? r.ToString() : "";
+                var first = System.Text.RegularExpressions.Regex.Match(raw, @"^\s*(\d+)");
+                if (!first.Success) continue;
+                var val = double.Parse(first.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                if (temp is null && name is "Temperature_Celsius" or "Airflow_Temperature_Cel" or "Temperature_Internal" or "Drive_Temperature") temp = val;
+                if (hours is null && name is "Power_On_Hours") hours = (long)val;
+            }
+        if (d.TryGetProperty("text", out var text) && text.GetString() is { } t)
+        {
+            // NVMe and SAS drives report plain text
+            var m = System.Text.RegularExpressions.Regex.Match(t, @"(?m)^(?:Temperature|Current Drive Temperature):\s+(\d+)\s*C");
+            if (temp is null && m.Success) temp = double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+            var ph = System.Text.RegularExpressions.Regex.Match(t, @"(?m)^Power On Hours:\s+([\d,\.]+)");
+            if (hours is null && ph.Success && long.TryParse(ph.Groups[1].Value.Replace(",", "").Replace(".", ""), out var hh)) hours = hh;
+        }
+        return (health, temp, hours);
+    }
+
+    public async Task<List<PciDevice>> GetPciDevicesAsync(string node, CancellationToken ct = default)
+        => ListOf<PciDevice>(await SendAsync(HttpMethod.Get, $"nodes/{node}/hardware/pci", new Dictionary<string, string> { ["pci-class-blacklist"] = "05;06;08;0b;0c05;11" }, ct));
+
+    /// <summary>Calls a QEMU guest agent command (get-osinfo, get-fsinfo …) and returns its "result".</summary>
+    public async Task<JsonElement?> GetAgentAsync(string node, int vmid, string command, CancellationToken ct = default)
+    {
+        var d = await SendAsync(HttpMethod.Get, $"nodes/{node}/qemu/{vmid}/agent/{command}", null, ct);
+        return d.TryGetProperty("result", out var r) ? r : null;
+    }
 }

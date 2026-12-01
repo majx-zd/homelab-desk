@@ -10,7 +10,8 @@ It shows your Proxmox cluster, NAS, router, Tailscale tailnet, servers and servi
 ## Features
 
 - **Live overview.** You get a Datacenter → Nodes → VMs / containers / storage tree that refreshes every 3 seconds. It shows CPU, RAM, disk and network usage with live graphs.
-- **Overview tab with configurable tiles** for the datacenter or a single node. Tiles: CPU (history, per node or CPU model/load), Memory (per node or RAM/swap), Storage (every storage, fullest first), Network (live traffic, busiest guests), Guests, Nodes, Top CPU, Top memory, Load & health, Tasks, and Cluster info. Under *Customize tiles* you can show/hide each tile, make it wide, and reorder. The layout is saved.
+- **Overview tab with configurable tiles** for the datacenter or a single node. Tiles: CPU (history, per node or CPU model/load), Memory (per node or RAM/swap), Storage (every storage, fullest first), Network (live traffic, busiest guests), Guests, Nodes, Top CPU, Top memory, Load & health, Tasks, Cluster info, and the hardware tiles below. Under *Customize tiles* you can show/hide each tile, make it wide, and reorder. The layout is saved.
+- **Hardware monitor tiles.** *Temperatures* shows CPU, GPU, disk and board temperatures, CPU clock (average and peak) and fan speeds, with a CPU temperature graph. *Hardware* lists the CPU model, sockets/cores, kernel, boot mode (UEFI / Secure Boot) and the PCI devices (GPU, network, storage controllers). *Disks* lists every physical disk with model, size, type, SMART health, temperature, wear and power-on hours, and turns red when a disk fails SMART. Temperatures and clocks come from node_exporter on each node (`apt install prometheus-node-exporter`, port 9100); everything else comes from the Proxmox API.
 - **Free tile layout.** Drag Overview tiles anywhere; they snap to a grid and the layout is saved. *Lock* the layout to stop accidental moves, or *Auto-arrange* to tidy up.
 - **Port box with suggestions** when adding a service: the usual port for the type is filled in (Synology 5001, Jellyfin 8096, MikroTik 80, windows_exporter 9182 …) and you can change it.
 - **Three tabs:** *Overview* shows a live tile for every homelab service. *Homelab* has a detail page for each service: everything it reports, a large graph and its actions. *Proxmox* is the cluster view with the VNC console. Click a tile on the Overview to open its detail page.
@@ -28,6 +29,7 @@ It shows your Proxmox cluster, NAS, router, Tailscale tailnet, servers and servi
   Each service gets a live tile with an UP / WARNING / DOWN badge. **Hover over the badge** to see what's wrong, for example which volume is full or why a login failed. **Click it** for a live status window with the current problems, a status history (every change with time and reason), check statistics (availability, check time, last outage) and every value the service reports. Each tile also has a graph, availability and a "since" time. **Drag a tile to move it.** *⚙ Customize* (also on right-click) sets the tile size (small, normal, wide, extra wide), whether the headline, details, usage bar, graph (normal or tall) and footer are shown, and which sections appear (e.g. Volumes, Drives, Disks, Streams) and in what order. Changes preview live and are saved. The *Test* button in the dialog checks the settings before saving. Tailscale host names and IPs work like any other host.
 - **Vector icons** for the datacenter, nodes, VMs, containers, templates and storage, with a status dot.
 - **Datacenter and node dashboards.** These show totals, nodes online, guests running, a guest table and storage usage. Node pages also show the CPU model, kernel, PVE version, load average and swap.
+- **Detailed Summary for VMs, containers and nodes.** Live CPU, memory, disk, network speed and disk read/write speed (with totals since boot), a host card with the node's CPU temperature and clock, and *Last hour* charts from Proxmox's history (CPU, memory, network, disk I/O; for nodes CPU + IO delay and load). With the QEMU guest agent it also shows the guest OS and every filesystem with its usage.
 - **Power controls for VMs and LXC containers.** You can start, shut down, reboot, stop, reset (VM), pause and resume. Risky actions ask you to confirm first.
 - **Node shell.** The *Shell* button opens a root shell on the node inside the app, like *Shell* in the Proxmox web UI (uses `vncshell`).
 - **SSH.** The *⌨ SSH* button on nodes, containers and VMs opens an SSH session in Windows Terminal (or cmd), using the OpenSSH client built into Windows 10/11. The address is filled in for you: a node's IP from the cluster, a container's IP, or a VM's IP from the QEMU guest agent. You can change the user, host and port before connecting.
@@ -35,14 +37,15 @@ It shows your Proxmox cluster, NAS, router, Tailscale tailnet, servers and servi
 - **Snapshots.** You can list snapshots, take one (optionally including RAM for running VMs), roll back and delete.
 - **Configuration view.** It shows the full VM or CT config (disks, NICs, CPU, memory, boot order, etc.).
 - **Integrated VNC console.** A native RFB client talks to Proxmox's `vncproxy` / `vncwebsocket`. There's no noVNC or WebView, and it works with both login types.
-  - Keyboard and mouse input, scale-to-fit or 1:1 view, and full screen (F11 to exit).
+  - Keyboard and mouse input and full screen (F11 to exit).
+  - **Resolution picker** for VMs: let the guest decide, *Match this window*, *Match my screen*, or a fixed size (720p to 4K, 16:10, ultrawide 21:9 / 32:9, portrait). Full screen switches the guest to your monitor's resolution and switches back when you leave. View mode: *Fit (keep shape)*, *Stretch* or *Actual size*. Needs Display = *VirtIO-GPU* (or QXL) on the VM, which you can pick in *Create VM* or *Hardware*; the guest must allow resizing (Windows with the VirtIO/QXL driver, or a Linux desktop).
   - Ctrl+Alt+Del and other key combos, Ctrl+Alt+F1…F7.
   - *Type clipboard* sends your clipboard text as keystrokes, which is handy for passwords at a login prompt.
   - Pick the encoding: *Auto* (Tight with JPEG, smallest over slow links), *Lossless* (ZRLE, sharp text) or *Raw* (fast LAN).
 - **Terminal with copy and paste.** Containers and node shells open a text terminal by default (Proxmox `termproxy`, like xterm.js in the web UI). Select text to copy, right-click or Ctrl+Shift+V to paste; mouse wheel and Shift+PageUp scroll back. Switch to *Graphical (VNC)* if you need it.
 - **Create guests.** *Create VM* (ISO, UEFI + TPM for Windows 11, VirtIO disk and NIC, guest agent) and *Create CT* (template, password or SSH key, DHCP or static IP, unprivileged, nesting) from the datacenter or a node.
 - **Clone, migrate, back up, restore, delete.** Clone a guest or a template (linked or full), migrate it to another node (live for running VMs), run a backup now, restore any backup to a new or existing ID, and delete a guest with its disks. The *Backups* tab lists a guest's backups.
-- **Edit hardware.** Name, cores, sockets, CPU type, memory and ballooning, swap, start at boot, guest agent, CD/DVD ISO, network bridge, grow disks and add a disk or mount point.
+- **Edit hardware.** Name, cores, sockets, CPU type, memory and ballooning, swap, start at boot, guest agent, display (VirtIO-GPU, QXL, standard VGA, serial), CD/DVD ISO, network bridge, grow disks and add a disk or mount point.
 - **Firewall.** Datacenter, node and guest firewall: turn it on or off, default policies, and add, edit, enable, reorder and delete rules (macros and security groups included).
 - **HA.** Quorum and manager status, HA resources with their state, add/edit/remove them, set started or stopped and move a guest to another node.
 - **Replication.** Jobs with last/next sync and errors; add, edit, run now, view the log and delete.
@@ -98,7 +101,7 @@ tools/mock-pve/   Fake Proxmox API + VNC server for development
 
 ## Developing without a Proxmox server
 
-`tools/mock-pve/mock_pve.py` emulates the API endpoints the app uses, with 2 nodes, 6 guests and storage. It also runs a small VNC server that draws a test pattern in whichever encoding the app asks for (Raw, ZRLE or Tight), a fake termproxy shell, and in-memory firewall, HA, replication and Ceph data:
+`tools/mock-pve/mock_pve.py` emulates the API endpoints the app uses, with 2 nodes, 6 guests and storage. It also runs a small VNC server that draws a test pattern in whichever encoding the app asks for (Raw, ZRLE or Tight), a fake termproxy shell, in-memory firewall, HA, replication and Ceph data, RRD history, disks with SMART (one failing), PCI devices, a guest agent on VM 100, VNC resizing (not on VM 102) and a fake node_exporter on port 9100 for temperatures:
 
 ```bash
 pip install aiohttp pycryptodome

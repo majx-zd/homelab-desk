@@ -21,6 +21,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         HookTileDragging();
+        VncScroll.PropertyChanged += (_, e) => { if (e.Property == BoundsProperty) ReportConsoleViewport(); };
         Opened += async (_, _) => await ShowLoginAsync();
         Closing += async (_, _) =>
         {
@@ -67,6 +68,17 @@ public partial class MainWindow : Window
         if (_vm?.SelectedTask is { } t) _vm.ShowTaskLogCommand.Execute(t);
     }
 
+    /// <summary>Tells the view model the console area's size in device pixels (for "Match this window") and the monitor size.</summary>
+    private void ReportConsoleViewport()
+    {
+        if (_vm is null) return;
+        var scale = RenderScaling;
+        var b = VncScroll.Bounds;
+        if (b.Width < 50 || b.Height < 50) return;
+        var screen = Screens.ScreenFromVisual(this)?.Bounds;
+        _vm.SetConsoleViewport((int)(b.Width * scale), (int)(b.Height * scale), screen?.Width ?? 0, screen?.Height ?? 0);
+    }
+
     private void OnFullScreen(object? sender, RoutedEventArgs e)
     {
         if (_vm?.ConsoleClient is not { } client) return;
@@ -97,7 +109,13 @@ public partial class MainWindow : Window
             if (pe.PropertyName == nameof(MainViewModel.ConsoleClient) && !ReferenceEquals(_vm?.ConsoleClient, client))
                 win.Close();
         };
-        win.Closed += (_, _) => view.Client = null;
+        win.Opened += (_, _) =>
+        {
+            var screen = win.Screens.ScreenFromVisual(win)?.Bounds;
+            if (screen is { } sb) _vm?.ApplyFullScreenResolution(sb.Width, sb.Height);
+        };
+        view.Stretch = _vm.ConsoleStretch;
+        win.Closed += (_, _) => { view.Client = null; _vm?.RestoreConsoleResolution(); };
         win.Show(this);
         view.Focus();
     }
