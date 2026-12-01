@@ -73,6 +73,25 @@ async def version(_):
     return ok({"version": "8.3.2", "release": "8.3", "repoid": "mock"})
 
 
+async def cluster_status(_):
+    return ok([{"type": "cluster", "name": "homelab", "nodes": 2},
+               {"type": "node", "name": "pve1", "ip": "192.168.1.11", "online": 1, "local": 1},
+               {"type": "node", "name": "pve2", "ip": "192.168.1.12", "online": 1}])
+
+
+async def lxc_interfaces(request):
+    vid = int(request.match_info["vmid"])
+    return ok([{"name": "lo", "inet": "127.0.0.1/8"}, {"name": "eth0", "inet": f"192.168.1.{vid % 250}/24", "hwaddr": "bc:24:11:00:00:01"}])
+
+
+async def qemu_agent_ifaces(request):
+    vid = int(request.match_info["vmid"])
+    if vid != 100:
+        return web.json_response({"data": None}, status=500, reason="QEMU guest agent is not running")
+    return ok({"result": [{"name": "lo", "ip-addresses": [{"ip-address": "127.0.0.1", "ip-address-type": "ipv4"}]},
+                          {"name": "ens18", "ip-addresses": [{"ip-address": "192.168.1.100", "ip-address-type": "ipv4"}]}]})
+
+
 async def ticket(request):
     form = await request.post()
     if form.get("username") == "root@pam" and form.get("password") == PASSWORD:
@@ -556,6 +575,9 @@ def make_app():
     r.add_post(p + "/access/ticket", ticket)
     r.add_get(p + "/cluster/resources", resources)
     r.add_get(p + "/cluster/tasks", cluster_tasks)
+    r.add_get(p + "/cluster/status", cluster_status)
+    r.add_get(p + "/nodes/{node}/lxc/{vmid}/interfaces", lxc_interfaces)
+    r.add_get(p + "/nodes/{node}/qemu/{vmid}/agent/network-get-interfaces", qemu_agent_ifaces)
     r.add_get(p + "/nodes/{node}/status", node_status)
     r.add_post(p + "/nodes/{node}/status", node_action)
     r.add_get(p + "/nodes/{node}/tasks/{upid}/log", task_log)

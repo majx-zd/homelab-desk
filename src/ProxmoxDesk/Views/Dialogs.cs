@@ -73,6 +73,34 @@ public sealed class Dialogs : IDialogs
         return await w.ShowDialog<SnapshotRequest?>(_owner);
     }
 
+    public async Task<SshTarget?> PromptSshAsync(string title, SshTarget s, string? note)
+    {
+        var user = new TextBox { Text = s.User, Watermark = "user, e.g. root" };
+        var host = new TextBox { Text = s.Host, Watermark = "IP or host name (Tailscale names work)" };
+        var port = new NumericUpDown { Minimum = 1, Maximum = 65535, Value = s.Port, FormatString = "0", ShowButtonSpinner = false, Width = 100, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        var info = new TextBlock { Text = note ?? "", TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brushes.Gray, IsVisible = !string.IsNullOrEmpty(note) };
+        var error = new TextBlock { Foreground = Brushes.IndianRed, IsVisible = false };
+        var ok = new Button { Content = "Connect", IsDefault = true, Classes = { "accent" } };
+        var cancel = new Button { Content = "Cancel", IsCancel = true };
+        Grid Row(string label, Control c)
+        {
+            var g = new Grid { ColumnDefinitions = new ColumnDefinitions("60,*") };
+            g.Children.Add(new TextBlock { Text = label, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
+            Grid.SetColumn(c, 1); g.Children.Add(c);
+            return g;
+        }
+        var panel = new StackPanel { Spacing = 8, Children = { info, Row("User", user), Row("Host", host), Row("Port", port), error, Buttons(cancel, ok) } };
+        var w = MakeWindow(title, panel);
+        w.Opened += (_, _) => (string.IsNullOrEmpty(s.Host) ? host : user).Focus();
+        ok.Click += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(host.Text)) { error.Text = "Enter the host."; error.IsVisible = true; return; }
+            w.Close(new SshTarget(user.Text?.Trim() ?? "", host.Text.Trim(), (int)(port.Value ?? 22)));
+        };
+        cancel.Click += (_, _) => w.Close(null);
+        return await w.ShowDialog<SshTarget?>(_owner);
+    }
+
     public async Task ShowTextAsync(string title, string text)
     {
         var box = new SelectableTextBlock

@@ -206,6 +206,66 @@ public sealed class ProxmoxClient : IDisposable
         return data.TryGetProperty("version", out var v) ? v.GetString() ?? "" : "";
     }
 
+    /// <summary>A node's IP from cluster/status (null on a single node without that info).</summary>
+    public async Task<string?> GetNodeIpAsync(string node, CancellationToken ct = default)
+    {
+        try
+        {
+            var data = await SendAsync(HttpMethod.Get, "cluster/status", null, ct);
+            if (data.ValueKind == JsonValueKind.Array)
+                foreach (var e in data.EnumerateArray())
+                    if (e.TryGetProperty("type", out var t) && t.GetString() == "node" &&
+                        e.TryGetProperty("name", out var n) && n.GetString() == node &&
+                        e.TryGetProperty("ip", out var ip) && ip.GetString() is { Length: > 0 } s)
+                        return s;
+        }
+        catch { }
+        return null;
+    }
+
+    /// <summary>
+    /// A guest's IPv4 address: for containers from /interfaces (or the static ip= in the config),
+    /// for VMs from the QEMU guest agent. Null if it can't be found.
+    /// </summary>
+    public async Task<string?> GetGuestIpAsync(string node, string type, int vmid, CancellationToken ct = default)
+    {
+        static bool Usable(string? a) => a is { Length: > 0 } && a.Contains('.') && !a.StartsWith("127.") && !a.StartsWith("169.254.");
+        try
+        {
+            if (type == "lxc")
+            {
+                var data = await SendAsync(HttpMethod.Get, $"nodes/{node}/lxc/{vmid}/interfaces", null, ct);
+                if (data.ValueKind == JsonValueKind.Array)
+                    foreach (var i in data.EnumerateArray())
+                        if (i.TryGetProperty("inet", out var inet) && inet.GetString()?.Split('/')[0] is { } a && Usable(a))
+                            return a;
+            }
+            else
+            {
+                var data = await SendAsync(HttpMethod.Get, $"nodes/{node}/qemu/{vmid}/agent/network-get-interfaces", null, ct);
+                if (data.TryGetProperty("result", out var res) && res.ValueKind == JsonValueKind.Array)
+                    foreach (var i in res.EnumerateArray())
+                        if (i.TryGetProperty("ip-addresses", out var addrs) && addrs.ValueKind == JsonValueKind.Array)
+                            foreach (var a in addrs.EnumerateArray())
+                                if (a.TryGetProperty("ip-address", out var ip) && Usable(ip.GetString()))
+                                    return ip.GetString();
+            }
+        }
+        catch { }
+        if (type == "lxc")
+        {
+            try
+            {
+                foreach (var kv in await GetGuestConfigAsync(node, type, vmid, ct))
+                    if (kv.Key.StartsWith("net"))
+                        foreach (var part in kv.Value.Split(','))
+                            if (part.StartsWith("ip=") && part[3..].Split('/')[0] is { } a && Usable(a)) return a;
+            }
+            catch { }
+        }
+        return null;
+    }
+
     public Task<List<ClusterResource>> GetResourcesAsync(CancellationToken ct = default)
         => GetAsync<List<ClusterResource>>("cluster/resources", null, ct);
 

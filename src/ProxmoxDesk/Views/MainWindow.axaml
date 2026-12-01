@@ -439,10 +439,12 @@
             <Button Classes="tool" Content="❚❚ Pause" Command="{Binding GuestActionCommand}" CommandParameter="suspend" IsEnabled="{Binding SelectedItem.IsRunning}" />
             <Button Classes="tool" Content="Resume" Command="{Binding GuestActionCommand}" CommandParameter="resume" />
             <Button Classes="tool" Content="🖵 Console" Command="{Binding OpenConsoleCommand}" IsEnabled="{Binding SelectedItem.CanConsole}" />
+            <Button Classes="tool" Content="⌨ SSH" ToolTip.Tip="Open an SSH session in Windows Terminal (IP from the container, or the VM's guest agent)" Command="{Binding OpenSshCommand}" IsEnabled="{Binding SelectedItem.IsRunning}" />
           </WrapPanel>
 
           <WrapPanel IsVisible="{Binding SelectedItem.IsNode}">
             <Button Classes="tool accent" Content="&gt;__ Shell" ToolTip.Tip="Open a root shell on this node (like Shell in the Proxmox web UI)" Command="{Binding OpenConsoleCommand}" IsEnabled="{Binding SelectedItem.CanConsole}" />
+            <Button Classes="tool" Content="⌨ SSH" ToolTip.Tip="Open an SSH session to this node in Windows Terminal (root@node IP)" Command="{Binding OpenSshCommand}" IsEnabled="{Binding SelectedItem.IsRunning}" />
             <Button Classes="tool" Content="⟲ Reboot node" Command="{Binding NodeActionCommand}" CommandParameter="reboot" IsEnabled="{Binding SelectedItem.IsRunning}" />
             <Button Classes="tool danger" Content="⏻ Shut down node" Command="{Binding NodeActionCommand}" CommandParameter="shutdown" IsEnabled="{Binding SelectedItem.IsRunning}" />
           </WrapPanel>

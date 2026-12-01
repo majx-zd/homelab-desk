@@ -472,6 +472,39 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    // ------------------------------------------------------------ SSH
+
+    private readonly Dictionary<string, SshTarget> _sshLast = new();
+
+    /// <summary>Opens SSH to the selected node (its cluster IP) or guest (IP from the container or the guest agent).</summary>
+    [RelayCommand]
+    private async Task OpenSsh()
+    {
+        if (SelectedItem is not { } r || !(r.IsGuest || r.IsNode)) return;
+        var key = r.IsNode ? "node/" + r.Name : $"{r.ApiType}/{r.VmId}";
+        string? note = null;
+        if (!_sshLast.TryGetValue(key, out var suggested))
+        {
+            string? ip;
+            if (r.IsNode) ip = await _client.GetNodeIpAsync(r.Name) ?? _client.Host;
+            else
+            {
+                ip = r.IsRunning ? await _client.GetGuestIpAsync(r.Node!, r.ApiType, r.VmId) : null;
+                if (ip is null)
+                    note = r.IsQemu
+                        ? "Couldn't read the VM's IP (it needs the QEMU guest agent installed and enabled). Enter it yourself."
+                        : "Couldn't read the container's IP. Enter it yourself.";
+            }
+            suggested = new SshTarget("root", ip ?? "", 22);
+        }
+        var t = await _dialogs.PromptSshAsync($"SSH to {r.Name}", suggested, note);
+        if (t is null) return;
+        _sshLast[key] = t;
+        var err = Services.SshLauncher.Launch(t.User, t.Host, t.Port, $"SSH {r.Name}");
+        if (err is not null) await _dialogs.ShowTextAsync("SSH", err);
+        else StatusMessage = $"Opened SSH to {t.User}@{t.Host}";
+    }
+
     // ------------------------------------------------------------ console
 
     [RelayCommand]
