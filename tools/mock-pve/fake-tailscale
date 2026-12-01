@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Stand-in for the `tailscale` CLI, for developing Proxmox Desk without Tailscale.
+Use: PROXMOXDESK_TAILSCALE=/path/to/fake-tailscale"""
+import json, sys, time, random
+
+now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+def ago(h): return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - h * 3600))
+
+PEERS = [
+    # name, ip, os, user, online, curaddr, relay, active, rx, tx, extra
+    ("st50", "100.101.12.5", "windows", 1, True, "192.168.20.15:41641", "fra", True, 8.1e9, 2.2e9, {}),
+    ("fileserver", "100.64.10.20", "windows", 1, True, "", "fra", True, 3.0e8, 1.1e8, {}),
+    ("pve-node", "100.95.150.48", "linux", 1, True, "192.168.20.10:41641", "fra", True, 1.2e9, 9.0e8, {"ExitNodeOption": True}),
+    ("nas", "100.88.4.21", "linux", 1, True, "", "fra", False, 0, 0, {}),
+    ("pixel-8", "100.70.33.9", "android", 1, True, "", "vie", True, 4.5e7, 1.2e7, {}),
+    ("ana-iphone", "100.66.10.3", "iOS", 2, False, "", "fra", False, 0, 0, {"LastSeen": ago(30)}),
+    ("old-laptop", "100.99.1.77", "windows", 1, False, "", "", False, 0, 0, {"LastSeen": ago(24 * 40)}),
+    ("gh-runner", "100.120.0.8", "linux", 3, True, "203.0.113.40:41641", "ams", True, 6.0e6, 2.0e6, {"Tags": ["tag:ci"]}),
+]
+
+def status():
+    peers = {}
+    for i, (n, ip, os_, uid, online, cur, relay, active, rx, tx, extra) in enumerate(PEERS):
+        p = {"ID": str(1000 + i), "PublicKey": f"nodekey:{i:064x}", "HostName": n, "DNSName": f"{n}.tail1234.ts.net.", "OS": os_,
+             "UserID": uid, "TailscaleIPs": [ip, f"fd7a:115c:a1e0::{i+1:x}"], "Relay": relay, "CurAddr": cur,
+             "RxBytes": int(rx + random.random() * 1e5), "TxBytes": int(tx), "Online": online, "Active": active,
+             "ExitNode": False, "ExitNodeOption": False, "LastSeen": now if online else "0001-01-01T00:00:00Z"}
+        p.update(extra)
+        peers[p["PublicKey"]] = p
+    return {
+        "Version": "1.78.1-t1234", "BackendState": "Running", "MagicDNSSuffix": "tail1234.ts.net",
+        "CurrentTailnet": {"Name": "user@example.com", "MagicDNSSuffix": "tail1234.ts.net", "MagicDNSEnabled": True},
+        "Self": {"ID": "1", "PublicKey": "nodekey:self", "HostName": "desktop-pc", "DNSName": "desktop-pc.tail1234.ts.net.", "OS": "windows",
+                 "UserID": 1, "TailscaleIPs": ["100.80.1.2"], "Online": True, "Relay": "fra"},
+        "Peer": peers,
+        "User": {"1": {"ID": 1, "LoginName": "user@example.com", "DisplayName": "Homelab User"},
+                 "2": {"ID": 2, "LoginName": "ana@example.com", "DisplayName": "Ana"},
+                 "3": {"ID": 3, "LoginName": "tagged-devices", "DisplayName": "Tagged Devices"}},
+    }
+
+args = sys.argv[1:]
+if args[:1] == ["status"]:
+    print(json.dumps(status(), indent=1))
+elif args[:1] == ["ping"]:
+    target = args[-1]
+    peer = next((p for p in PEERS if p[1] == target or p[0] == target), None)
+    if peer is None or not peer[4]:
+        print(f"ping \"{target}\" timed out"); print("no reply"); sys.exit(1)
+    name, ip = peer[0], peer[1]
+    via = f"{peer[5]}" if peer[5] else f"DERP({peer[6] or 'fra'})"
+    for i in range(4):
+        ms = random.randint(2, 6) if peer[5] else random.randint(28, 45)
+        print(f"pong from {name} ({ip}) via {via} in {ms}ms")
+else:
+    print("fake tailscale: unsupported", args); sys.exit(2)

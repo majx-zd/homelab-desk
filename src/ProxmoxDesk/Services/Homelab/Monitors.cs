@@ -21,6 +21,8 @@ public sealed class ServiceSnapshot
     /// <summary>Graph scale: 1 for fractions, 0 = auto.</summary>
     public double MetricMax { get; set; }
     public List<TileRow> Rows { get; } = new();
+    /// <summary>Type-specific data for the detail page (e.g. <see cref="TailscaleData"/>).</summary>
+    public object? Extra { get; set; }
 
     public static ServiceSnapshot Down(string error) => new() { Status = ServiceStatus.Down, Value = "Offline", Subtitle = error };
 }
@@ -37,6 +39,7 @@ public static class MonitorFactory
         ServiceType.Synology => new SynologyMonitor(c, secret ?? ""),
         ServiceType.Jellyfin => new JellyfinMonitor(c, secret ?? ""),
         ServiceType.MikroTik => new MikroTikMonitor(c, secret ?? ""),
+        ServiceType.Tailscale => new TailscaleMonitor(c, secret ?? ""),
         ServiceType.ServerExporter => new ExporterMonitor(c, secret),
         ServiceType.Http => new HttpMonitor(c),
         ServiceType.Ping => new PingMonitor(c),

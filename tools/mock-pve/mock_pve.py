@@ -510,6 +510,44 @@ async def mt_api_start(app):
     app["mt_api"] = await asyncio.start_server(mt_api_client, "0.0.0.0", int(os.environ.get("MT_API_PORT", 8728)))
 
 
+# ---------------------------------------------------------------- fake Tailscale API  (token "tskey-api-mock")
+def ts_auth(request):
+    return request.headers.get("Authorization", "") == "Bearer tskey-api-mock"
+
+
+async def ts_devices(request):
+    if not ts_auth(request):
+        return web.json_response({"message": "API token invalid"}, status=401)
+    def d(name, ip, os_, user, seen_h, connected, **kw):
+        x = {"id": name, "name": f"{name}.tail1234.ts.net", "hostname": name, "addresses": [ip], "os": os_, "user": user,
+             "lastSeen": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - seen_h * 3600)), "connectedToControl": connected,
+             "clientVersion": "1.78.1-t1234", "updateAvailable": False, "authorized": True, "keyExpiryDisabled": True}
+        x.update(kw); return x
+    exp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 6 * 86400))
+    return web.json_response({"devices": [
+        d("desktop-pc", "100.80.1.2", "windows", "user@example.com", 0, True),
+        d("st50", "100.101.12.5", "windows", "user@example.com", 0, True, updateAvailable=True, clientVersion="1.74.0"),
+        d("fileserver", "100.64.10.20", "windows", "user@example.com", 0, True),
+        d("pve-node", "100.95.150.48", "linux", "user@example.com", 0, True),
+        d("nas", "100.88.4.21", "linux", "user@example.com", 0, True, keyExpiryDisabled=False, expires=exp),
+        d("pixel-8", "100.70.33.9", "android", "user@example.com", 0, True),
+        d("ana-iphone", "100.66.10.3", "iOS", "ana@example.com", 0.5, False),
+        d("old-laptop", "100.99.1.77", "windows", "user@example.com", 960, False),
+        d("gh-runner", "100.120.0.8", "linux", "user@example.com", 0, True, tags=["tag:ci"]),
+        d("mom-ipad", "100.71.2.44", "iOS", "ana@example.com", 200, False),
+    ]})
+
+
+async def ts_users(request):
+    if not ts_auth(request):
+        return web.json_response({"message": "API token invalid"}, status=401)
+    t = lambda h: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - h * 3600))
+    return web.json_response({"users": [
+        {"id": "1", "displayName": "Homelab User", "loginName": "user@example.com", "role": "owner", "status": "active", "deviceCount": 8, "lastSeen": t(0)},
+        {"id": "2", "displayName": "Ana", "loginName": "ana@example.com", "role": "member", "status": "idle", "deviceCount": 2, "lastSeen": t(0.5)},
+    ]})
+
+
 def make_app():
     app = web.Application(middlewares=[auth_mw])
     r = app.router
@@ -538,6 +576,8 @@ def make_app():
     r.add_get("/Items/Counts", jf_counts)
     r.add_get("/metrics", win_metrics)
     r.add_route("*", "/rest/{tail:.*}", mt_rest)
+    r.add_get("/api/v2/tailnet/{tn}/devices", ts_devices)
+    r.add_get("/api/v2/tailnet/{tn}/users", ts_users)
     app.on_startup.append(mt_api_start)
     return app
 

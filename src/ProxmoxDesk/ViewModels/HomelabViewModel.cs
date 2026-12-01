@@ -19,10 +19,27 @@ public sealed partial class ServiceTileViewModel : ObservableObject, IDisposable
     private ServiceStatus _lastStatus = ServiceStatus.Unknown;
     private DateTime _lastChange = DateTime.Now;
 
-    public ServiceTileViewModel(ServiceConfig config) => Config = config;
+    private readonly IDialogs? _dialogs;
+
+    public ServiceTileViewModel(ServiceConfig config, IDialogs? dialogs = null)
+    {
+        _dialogs = dialogs;
+        Config = config;
+        EnsureTypeModels();
+    }
 
     public ServiceConfig Config { get; private set; }
     public ObservableCollection<TileRow> Rows { get; } = new();
+    /// <summary>Everything the service reports, grouped under section headers, for the Homelab detail page.</summary>
+    public ObservableCollection<DetailItem> DetailItems { get; } = new();
+    public TailscaleViewModel? Tailscale { get; private set; }
+    public bool IsTailscale => Tailscale is not null;
+
+    private void EnsureTypeModels()
+    {
+        if (Config.Type == ServiceType.Tailscale && _dialogs is not null) Tailscale ??= new TailscaleViewModel(_dialogs);
+        else Tailscale = null;
+    }
 
     public string Title => Config.Name.ToUpperInvariant();
     public string TypeText => ServiceConfig.TypeName(Config.Type);
@@ -94,6 +111,8 @@ public sealed partial class ServiceTileViewModel : ObservableObject, IDisposable
     public void Restart(ServiceConfig config)
     {
         Config = config;
+        EnsureTypeModels();
+        DetailItems.Clear();
         _hist.Clear();
         _upHistory.Clear();
         History = null;
@@ -106,6 +125,7 @@ public sealed partial class ServiceTileViewModel : ObservableObject, IDisposable
 
     private void Apply(ServiceSnapshot s)
     {
+        if (s.Extra is TailscaleData td) Tailscale?.Update(td);
         if (s.Status != _lastStatus) { _lastStatus = s.Status; _lastChange = DateTime.Now; }
         Status = s.Status;
         Value = s.Value;
@@ -147,6 +167,21 @@ public sealed partial class ServiceTileViewModel : ObservableObject, IDisposable
             else Rows.Add(rows[i]);
         }
         while (Rows.Count > rows.Count) Rows.RemoveAt(Rows.Count - 1);
+
+        // Detail page: every row, grouped, ignoring what the tile hides.
+        var detail = new List<DetailItem>();
+        foreach (var g in _lastRows.Select(r => r.Group).Distinct().OrderBy(Rank))
+        {
+            var members = _lastRows.Where(r => r.Group == g).ToList();
+            if (members.Count > 1) detail.Add(new DetailItem(g, null));
+            detail.AddRange(members.Select(r => new DetailItem(null, r)));
+        }
+        for (int i = 0; i < detail.Count; i++)
+        {
+            if (i < DetailItems.Count) { if (!DetailItems[i].SameAs(detail[i])) DetailItems[i] = detail[i]; }
+            else DetailItems.Add(detail[i]);
+        }
+        while (DetailItems.Count > detail.Count) DetailItems.RemoveAt(DetailItems.Count - 1);
     }
 
     /// <summary>Re-applies the layout after Customize, without restarting the monitor.</summary>
@@ -167,6 +202,24 @@ public sealed partial class ServiceTileViewModel : ObservableObject, IDisposable
     public void Dispose() => Stop();
 }
 
+/// <summary>A section header or a row on the Homelab detail page.</summary>
+public sealed class DetailItem
+{
+    public DetailItem(string? header, TileRow? row) { Header = header ?? ""; Row = row; }
+    public string Header { get; }
+    public TileRow? Row { get; }
+    public bool IsHeader => Row is null;
+    public bool IsRow => Row is not null;
+    public string Label => Row?.Label ?? "";
+    public string Value => Row?.Value ?? "";
+    public bool HasPercent => Row?.HasPercent ?? false;
+    public double PercentValue => Row?.PercentValue ?? 0;
+    public IBrush? BarBrush => Row?.BarBrush;
+    public Geometry? Icon => Row?.Icon;
+    public bool HasIcon => Row?.HasIcon ?? false;
+    public bool SameAs(DetailItem o) => Header == o.Header && (Row is null ? o.Row is null : o.Row is not null && Row.SameAs(o.Row));
+}
+
 /// <summary>Homelab tab: Synology, Jellyfin, servers, websites and anything else on the network.</summary>
 public sealed partial class HomelabViewModel : ObservableObject, IDisposable
 {
@@ -177,10 +230,23 @@ public sealed partial class HomelabViewModel : ObservableObject, IDisposable
     {
         _settings = settings;
         _dialogs = dialogs;
-        foreach (var c in settings.Services) Services.Add(new ServiceTileViewModel(c));
+        foreach (var c in settings.Services) Services.Add(new ServiceTileViewModel(c, dialogs));
+        Selected = Services.FirstOrDefault();
     }
 
     public ObservableCollection<ServiceTileViewModel> Services { get; } = new();
+
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasSelected))] private ServiceTileViewModel? _selected;
+    public bool HasSelected => Selected is not null;
+    public event Action? DetailRequested;
+
+    /// <summary>Opens a tile's detail page on the Homelab tab.</summary>
+    [RelayCommand]
+    private void OpenDetail(ServiceTileViewModel tile)
+    {
+        Selected = tile;
+        DetailRequested?.Invoke();
+    }
     public bool IsEmpty => Services.Count == 0;
     public string SummaryText
     {
@@ -221,10 +287,11 @@ public sealed partial class HomelabViewModel : ObservableObject, IDisposable
     {
         var cfg = await _dialogs.EditServiceAsync(null);
         if (cfg is null) return;
-        var tile = new ServiceTileViewModel(cfg);
+        var tile = new ServiceTileViewModel(cfg, _dialogs);
         Services.Add(tile);
         Save();
         if (_started) Hook(tile);
+        Selected = tile;
     }
 
     [RelayCommand]
@@ -242,6 +309,7 @@ public sealed partial class HomelabViewModel : ObservableObject, IDisposable
         if (!await _dialogs.ConfirmAsync("Remove service", $"Stop monitoring '{tile.Config.Name}'?", "Remove")) return;
         tile.Dispose();
         Services.Remove(tile);
+        if (Selected == tile) Selected = Services.FirstOrDefault();
         Save();
     }
 
@@ -299,6 +367,10 @@ public static class HomelabIcons
     private static readonly Geometry Router = StreamGeometry.Parse(
         "F0 M3 9h18a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z M5 12v2h2v-2z M8.5 12v2h2v-2z M12 12v2h2v-2z M15.5 12v2h2v-2z M19 12.25a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5z " +
         "M7 18h2v2H7z M15 18h2v2h-2z M11 4h2v5h-2z");
+    // Mesh VPN: four connected nodes
+    private static readonly Geometry Mesh = StreamGeometry.Parse(
+        "M6 2.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z M18 2.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z M6 16.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z M18 16.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z " +
+        "M8.5 4.3h7v1.4h-7z M8.5 18.3h7v1.4h-7z M5.3 7.5h1.4v9H5.3z M17.3 7.5h1.4v9h-1.4z M7.2 6.6l1-1 8.6 8.6 0 0-1 1z");
     // Plug
     private static readonly Geometry Plug = StreamGeometry.Parse(
         "M8 2h2v5H8z M14 2h2v5h-2z M6 7h12v4a6 6 0 0 1-5 5.9V22h-2v-5.1A6 6 0 0 1 6 11z");
@@ -308,6 +380,7 @@ public static class HomelabIcons
         ServiceType.Synology => Nas,
         ServiceType.Jellyfin => Media,
         ServiceType.MikroTik => Router,
+        ServiceType.Tailscale => Mesh,
         ServiceType.ServerExporter => Tower,
         ServiceType.Http => Globe,
         ServiceType.Ping => Ping,
@@ -320,6 +393,7 @@ public static class HomelabIcons
         ServiceType.Synology => Color.FromRgb(0x4F, 0xA3, 0xF7),
         ServiceType.Jellyfin => Color.FromRgb(0xAA, 0x5C, 0xC3),
         ServiceType.MikroTik => Color.FromRgb(0xE5, 0x5B, 0x5B),
+        ServiceType.Tailscale => Color.FromRgb(0xE8, 0xE8, 0xE8),
         ServiceType.ServerExporter or ServiceType.WindowsWmi => Color.FromRgb(0x7E, 0x8C, 0xE0),
         ServiceType.Http => Color.FromRgb(0x81, 0xC7, 0x84),
         ServiceType.Ping => Color.FromRgb(0xFF, 0xB7, 0x4D),

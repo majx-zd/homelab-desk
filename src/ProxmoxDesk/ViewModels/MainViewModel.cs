@@ -27,6 +27,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         _settings = settings;
         var refreshSeconds = settings.RefreshSeconds;
         Homelab = new HomelabViewModel(settings, dialogs);
+        Homelab.DetailRequested += () => View = 1;
         LoadTileConfig();
         Root = new ResourceViewModel("datacenter", ResourceKind.Datacenter);
         Root.SetAggregate("Datacenter", 0, 0, 0, 0, 0, 0, "online");
@@ -66,8 +67,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public HomelabViewModel Homelab { get; }
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowProxmox))] private bool _showHomelab;
-    public bool ShowProxmox { get => !ShowHomelab; set => ShowHomelab = !value; }
+    /// <summary>Top-level view: 0 = Overview (homelab tiles), 1 = Homelab (detail per service), 2 = Proxmox.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowOverview), nameof(ShowHomelab), nameof(ShowProxmox))] private int _view;
+    public bool ShowOverview { get => View == 0; set { if (value) View = 0; else OnPropertyChanged(); } }
+    public bool ShowHomelab { get => View == 1; set { if (value) View = 1; else OnPropertyChanged(); } }
+    public bool ShowProxmox { get => View == 2; set { if (value) View = 2; else OnPropertyChanged(); } }
     public bool IsConsoleConnected => ConsoleClient is not null;
 
     // ------------------------------------------------------------ lifecycle

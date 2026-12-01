@@ -9,10 +9,12 @@ It shows your whole cluster at a glance and has a built-in VNC console, so you d
 
 - **Live overview.** You get a Datacenter → Nodes → VMs / containers / storage tree that refreshes every 3 seconds. It shows CPU, RAM, disk and network usage with live graphs.
 - **Overview tab with configurable tiles** for the datacenter or a single node. Tiles: CPU (history, per node or CPU model/load), Memory (per node or RAM/swap), Storage (every storage, fullest first), Network (live traffic, busiest guests), Guests, Nodes, Top CPU, Top memory, Load & health, Tasks, and Cluster info. Under *Customize tiles* you can show/hide each tile, make it wide, and reorder. The layout is saved.
-- **Homelab tab.** Monitor everything else on your network next to Proxmox. Click *+ Add service* and pick a type:
+- **Three tabs:** *Overview* shows a live tile for every homelab service. *Homelab* has a detail page for each service: everything it reports, a large graph and its actions. *Proxmox* is the cluster view with the VNC console. Click a tile on the Overview to open its detail page.
+- **Homelab services.** Monitor everything else on your network next to Proxmox. Click *+ Add service* and pick a type:
   - **Synology NAS** (DSM API): CPU, RAM, network, temperature, uptime, every volume and every disk with temperature and SMART status. Admin accounts with 2-step verification work too: type the current code once in *2-step code* and Proxmox Desk is remembered as a trusted device.
   - **Jellyfin**: active streams (who, what, direct play or transcode, paused), sessions and library counts. Needs an API key from *Dashboard › API Keys*.
   - **MikroTik router** (RouterOS 7 REST API, or the classic API on port 8728 for RouterOS 6): internet (WAN) throughput and packets per second, LAN traffic, every port with link speed, live traffic and VLAN (untagged / tagged), a VLAN list with member ports, DHCP clients, CPU, RAM, temperature, voltage and uptime. The WAN interface is found from the default route, or set it yourself.
+  - **Tailscale**: reads the Tailscale client on this PC (`tailscale status`) for every device: online or offline, direct or relayed through DERP, traffic, exit nodes. With an API access token it also reads the whole account through the Tailscale API: all devices and users, key expiry and available updates. The detail page filters by All, Online, Offline, Relayed or Direct, has a search box, and lets you click a device name to *Ping* it (`tailscale ping`, which shows whether the path is direct or through a DERP relay and the latency) or copy its IP or DNS name.
   - **Windows server (user + password)**: CPU, RAM, disks, network and uptime over WMI (WinRM, falling back to DCOM). Nothing to install on the server. Only works when Proxmox Desk runs on Windows.
   - **Remote Desktop**: Windows server tiles get a *Remote Desktop* button. On Windows it saves the tile's user and password in Windows Credential Manager (`TERMSRV/host`) and opens the built-in Remote Desktop client (mstsc) already signed in. On Linux it starts xfreerdp. The RDP port can be changed per tile.
   - **Windows / Linux server**: CPU, RAM, disks, network and uptime from [windows_exporter](https://github.com/prometheus-community/windows_exporter) (port 9182) or node_exporter (port 9100). If no exporter answers and you filled in the Windows user and password, it reads the same numbers over WMI instead.
@@ -87,6 +89,8 @@ tools/mock-pve/   Fake Proxmox API + VNC server for development
 pip install aiohttp pycryptodome
 python3 tools/mock-pve/mock_pve.py      # https://localhost:8006
 ```
+
+For the Tailscale tile without Tailscale, set `PROXMOXDESK_TAILSCALE=tools/mock-pve/fake-tailscale`, set the tile's API server to `https://localhost:8006` and use the token `tskey-api-mock`. The MikroTik mock uses `monitor` / `mt-pass`, by REST on 8006 or the API on 8728.
 
 Log in with `root` / `secret` (realm `pam`), or the token `root@pam!desk` / `11111111-2222-3333-4444-555555555555`.
 

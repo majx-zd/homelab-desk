@@ -59,8 +59,9 @@
         <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
           <TextBlock Text="PROXMOX // DESK" FontWeight="Bold" FontSize="16" LetterSpacing="2" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
           <StackPanel Orientation="Horizontal" Spacing="4" Margin="10,0,0,0">
-            <ToggleButton Classes="view" Content="Proxmox" IsChecked="{Binding ShowProxmox}" />
+            <ToggleButton Classes="view" Content="Overview" IsChecked="{Binding ShowOverview}" />
             <ToggleButton Classes="view" Content="Homelab" IsChecked="{Binding ShowHomelab}" />
+            <ToggleButton Classes="view" Content="Proxmox" IsChecked="{Binding ShowProxmox}" />
           </StackPanel>
           <TextBlock Text="{Binding PveVersion}" Classes="muted" VerticalAlignment="Center" />
         </StackPanel>
@@ -107,13 +108,14 @@
       </DockPanel>
     </Border>
 
-    <!-- ======================= homelab ======================= -->
-    <Border Grid.RowSpan="3" ZIndex="5" Background="{StaticResource WindowBgBrush}" IsVisible="{Binding ShowHomelab}">
+    <!-- ======================= overview: homelab tiles ======================= -->
+    <Border Grid.RowSpan="3" ZIndex="5" Background="{StaticResource WindowBgBrush}" IsVisible="{Binding ShowOverview}">
     <DockPanel Margin="18,14,18,8" DataContext="{Binding Homelab}" x:DataType="vm:HomelabViewModel">
       <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,14">
         <StackPanel Orientation="Horizontal" Spacing="12">
-          <TextBlock Classes="h1" Text="Homelab" />
+          <TextBlock Classes="h1" Text="Overview" />
           <TextBlock Text="{Binding SummaryText}" Classes="muted" VerticalAlignment="Center" />
+          <TextBlock Text="Click a tile for details · drag to move · right-click for options" Classes="muted" FontSize="11" VerticalAlignment="Center" Margin="12,0,0,0" />
         </StackPanel>
         <Button Grid.Column="2" Classes="accent" Content="+ Add service" Command="{Binding AddServiceCommand}" />
       </Grid>
@@ -191,6 +193,180 @@
         </ItemsControl>
       </ScrollViewer>
     </DockPanel>
+    </Border>
+
+    <!-- ======================= homelab: detail per service ======================= -->
+    <Border Grid.RowSpan="3" ZIndex="5" Background="{StaticResource WindowBgBrush}" IsVisible="{Binding ShowHomelab}">
+    <Grid x:Name="HomelabRoot" ColumnDefinitions="250,*" DataContext="{Binding Homelab}" x:DataType="vm:HomelabViewModel">
+      <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource PanelBorderBrush}" BorderThickness="0,0,1,0">
+        <DockPanel>
+          <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="14,12,10,8">
+            <TextBlock Classes="label" Text="SERVICES" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Content="+ Add" Padding="8,2" FontSize="11" Command="{Binding AddServiceCommand}" />
+          </Grid>
+          <TextBlock DockPanel.Dock="Bottom" Text="{Binding SummaryText}" Classes="muted" FontSize="11" Margin="14,8" />
+          <ListBox ItemsSource="{Binding Services}" SelectedItem="{Binding Selected}" Background="Transparent">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:ServiceTileViewModel">
+                <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,2">
+                  <Panel Width="26" Height="26">
+                    <Border CornerRadius="6" Background="{Binding AccentDim}">
+                      <PathIcon Data="{Binding Icon}" Width="14" Height="14" Foreground="{Binding AccentBrush}" />
+                    </Border>
+                    <Ellipse Width="8" Height="8" Fill="{Binding StatusBrush}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-2,-2" Stroke="#16191E" StrokeThickness="1.5" />
+                  </Panel>
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Config.Name}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding Value}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+      </Border>
+
+      <TextBlock Grid.Column="1" Text="Add a service to see its details here." Classes="muted" Margin="24" IsVisible="{Binding !HasSelected}" />
+      <ScrollViewer Grid.Column="1" IsVisible="{Binding HasSelected}">
+        <StackPanel Margin="24,16,24,24" Spacing="10" DataContext="{Binding Selected}" x:DataType="vm:ServiceTileViewModel">
+          <Grid ColumnDefinitions="Auto,*,Auto">
+            <Border Width="40" Height="40" CornerRadius="9" Background="{Binding AccentDim}">
+              <PathIcon Data="{Binding Icon}" Width="22" Height="22" Foreground="{Binding AccentBrush}" />
+            </Border>
+            <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <TextBlock Text="{Binding Config.Name}" Classes="h1" />
+                <Border CornerRadius="4" Padding="7,2" Background="{Binding StatusBrush}" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="Bold" Foreground="#0E1013" />
+                </Border>
+              </StackPanel>
+              <TextBlock Text="{Binding TypeText}" Classes="muted" FontSize="12" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Button Classes="accent" Content="Remote Desktop" IsVisible="{Binding CanRdp}"
+                      Command="{Binding #HomelabRoot.((vm:HomelabViewModel)DataContext).RemoteDesktopCommand}" CommandParameter="{Binding}" />
+              <Button Content="⚙ Customize tile" Command="{Binding #HomelabRoot.((vm:HomelabViewModel)DataContext).CustomizeTileCommand}" CommandParameter="{Binding}" />
+              <Button Content="Edit" Command="{Binding #HomelabRoot.((vm:HomelabViewModel)DataContext).EditServiceCommand}" CommandParameter="{Binding}" />
+              <Button Content="Remove" Classes="danger" Command="{Binding #HomelabRoot.((vm:HomelabViewModel)DataContext).RemoveServiceCommand}" CommandParameter="{Binding}" />
+            </StackPanel>
+          </Grid>
+
+          <Border Classes="panel" Padding="16,12">
+            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto">
+              <StackPanel VerticalAlignment="Center" Margin="0,0,24,0" MinWidth="220">
+                <TextBlock Text="{Binding Value}" FontSize="26" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="420" />
+                <TextBlock Text="{Binding Subtitle}" Classes="muted" FontSize="12" TextWrapping="Wrap" MaxWidth="420" Margin="0,4,0,0" />
+                <ProgressBar Value="{Binding PercentValue}" IsVisible="{Binding HasPercent}" Foreground="{Binding AccentBrush}" Margin="0,8,0,0" />
+                <TextBlock Text="{Binding UpdatedText}" Classes="muted" FontSize="11" Margin="0,8,0,0" />
+              </StackPanel>
+              <c:SparkChart Grid.Column="1" Height="120" IsVisible="{Binding HasHistory}" Values="{Binding History}" Maximum="{Binding HistoryMax}" Stroke="{Binding AccentBrush}" />
+            </Grid>
+          </Border>
+
+          <!-- generic: every value the service reports -->
+          <Border Classes="panel" Padding="16,10" IsVisible="{Binding !IsTailscale}">
+            <ItemsControl ItemsSource="{Binding DetailItems}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:DetailItem">
+                  <Panel>
+                    <TextBlock Classes="label" Text="{Binding Header}" IsVisible="{Binding IsHeader}" Margin="0,12,0,4" Foreground="{StaticResource AccentBrush}" />
+                    <Grid ColumnDefinitions="Auto,280,*,180" IsVisible="{Binding IsRow}" Margin="0,3">
+                      <PathIcon Data="{Binding Icon}" Width="12" Height="12" IsVisible="{Binding HasIcon}" Margin="0,0,8,0" Foreground="#8A93A0" />
+                      <TextBlock Grid.Column="1" Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="2" Text="{Binding Value}" Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap" Margin="8,0" />
+                      <ProgressBar Grid.Column="3" Value="{Binding PercentValue}" IsVisible="{Binding HasPercent}" Foreground="{Binding BarBrush}" VerticalAlignment="Center" />
+                    </Grid>
+                  </Panel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </Border>
+
+          <!-- Tailscale: devices with filters and ping, users -->
+          <Panel IsVisible="{Binding IsTailscale}">
+          <StackPanel Spacing="10" DataContext="{Binding Tailscale}" x:DataType="vm:TailscaleViewModel">
+            <TextBlock Text="{Binding SourceText}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+            <Grid ColumnDefinitions="Auto,*">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <ToggleButton Classes="view" Content="{Binding AllCount}" IsChecked="{Binding IsAll}" />
+                <ToggleButton Classes="view" Content="{Binding OnlineCount}" IsChecked="{Binding IsOnline}" />
+                <ToggleButton Classes="view" Content="{Binding OfflineCount}" IsChecked="{Binding IsOffline}" />
+                <ToggleButton Classes="view" Content="{Binding RelayedCount}" IsChecked="{Binding IsRelayed}" />
+                <ToggleButton Classes="view" Content="{Binding DirectCount}" IsChecked="{Binding IsDirect}" />
+              </StackPanel>
+              <TextBox Grid.Column="1" Watermark="Search name, IP, OS, user or tag" Text="{Binding Search}" Margin="12,0,0,0" MaxWidth="340" HorizontalAlignment="Right" />
+            </Grid>
+            <Border Classes="panel" Padding="0">
+              <StackPanel>
+                <Grid ColumnDefinitions="22,190,130,110,190,180,110,*" Margin="12,8,12,4">
+                  <TextBlock Grid.Column="1" Classes="label" Text="DEVICE" />
+                  <TextBlock Grid.Column="2" Classes="label" Text="TAILSCALE IP" />
+                  <TextBlock Grid.Column="3" Classes="label" Text="OS" />
+                  <TextBlock Grid.Column="4" Classes="label" Text="USER / TAGS" />
+                  <TextBlock Grid.Column="5" Classes="label" Text="CONNECTION" />
+                  <TextBlock Grid.Column="6" Classes="label" Text="LAST SEEN" />
+                  <TextBlock Grid.Column="7" Classes="label" Text="PING / TRAFFIC" />
+                </Grid>
+                <ItemsControl ItemsSource="{Binding Devices}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:TsDeviceRow">
+                      <Border BorderBrush="{StaticResource PanelBorderBrush}" BorderThickness="0,1,0,0" Padding="12,5">
+                        <Grid ColumnDefinitions="22,190,130,110,190,180,110,*">
+                          <Ellipse Width="9" Height="9" Fill="{Binding DotBrush}" VerticalAlignment="Center" />
+                          <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <Button Classes="link" Content="{Binding Name}" Click="OnTailscaleDeviceClick" ToolTip.Tip="Ping, copy IP or name" />
+                            <TextBlock Text="{Binding Extras}" Classes="muted" FontSize="10" TextTrimming="CharacterEllipsis" Margin="2,0,0,0" />
+                          </StackPanel>
+                          <SelectableTextBlock Grid.Column="2" Text="{Binding Ip}" VerticalAlignment="Center" FontFamily="Consolas,Menlo,monospace" FontSize="12" />
+                          <TextBlock Grid.Column="3" Text="{Binding Os}" Classes="muted" VerticalAlignment="Center" />
+                          <TextBlock Grid.Column="4" Text="{Binding User}" Classes="muted" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                          <StackPanel Grid.Column="5" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding ConnText}" Foreground="{Binding ConnBrush}" FontSize="12" />
+                            <TextBlock Text="{Binding PathText}" Classes="muted" FontSize="10" TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                          <TextBlock Grid.Column="6" Text="{Binding LastSeenText}" Classes="muted" VerticalAlignment="Center" FontSize="12" />
+                          <StackPanel Grid.Column="7" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding PingResult}" FontSize="12" Foreground="{StaticResource AccentBrush}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding TrafficText}" Classes="muted" FontSize="10" TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+            <Border Classes="panel" Padding="14,10" IsVisible="{Binding HasPing}">
+              <StackPanel Spacing="6">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Classes="label" Text="{Binding PingTitle}" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+                  <Button Grid.Column="1" Content="Close" Padding="8,2" FontSize="11" Command="{Binding ClearPingCommand}" />
+                </Grid>
+                <SelectableTextBlock Text="{Binding PingOutput}" FontFamily="Consolas,Menlo,monospace" FontSize="12" TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+            <TextBlock Classes="label" Text="USERS" Margin="0,6,0,0" IsVisible="{Binding HasUsers}" />
+            <Border Classes="panel" Padding="12,6" IsVisible="{Binding HasUsers}">
+              <ItemsControl ItemsSource="{Binding Users}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:TsUserRow">
+                    <Grid ColumnDefinitions="220,260,100,100,100,*" Margin="0,4">
+                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="1" Text="{Binding Login}" Classes="muted" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="2" Text="{Binding Role}" Classes="muted" />
+                      <TextBlock Grid.Column="3" Text="{Binding Status}" Classes="muted" />
+                      <TextBlock Grid.Column="4" Text="{Binding DevicesText}" Classes="muted" />
+                      <TextBlock Grid.Column="5" Text="{Binding LastSeenText}" Classes="muted" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </Border>
+          </StackPanel>
+          </Panel>
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
     </Border>
 
     <!-- ======================= main area ======================= -->

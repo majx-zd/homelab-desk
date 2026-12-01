@@ -158,10 +158,28 @@ public partial class MainWindow : Window
         menu.Open(anchor);
     }
 
+    /// <summary>Tailscale device name clicked: Ping / copy menu.</summary>
+    private void OnTailscaleDeviceClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button b || b.DataContext is not TsDeviceRow row || _vm?.Homelab.Selected?.Tailscale is not { } ts) return;
+        var menu = new ContextMenu
+        {
+            ItemsSource = new List<Control>
+            {
+                new MenuItem { Header = $"Ping {row.Name}", Command = ts.PingCommand, CommandParameter = row },
+                new Separator(),
+                new MenuItem { Header = $"Copy IP ({row.Ip})", Command = ts.CopyIpCommand, CommandParameter = row },
+                new MenuItem { Header = "Copy DNS name", Command = ts.CopyNameCommand, CommandParameter = row },
+            },
+        };
+        menu.Open(b);
+    }
+
     private void EndDrag(IPointer? pointer)
     {
         if (_dragTile is null) return;
         var was = _dragging;
+        if (!was && pointer is not null) _vm?.Homelab.OpenDetailCommand.Execute(_dragTile);   // a click, not a drag: open details
         _dragTile.IsDragging = false;
         _dragTile = null; _lastSwap = null; _dragging = false;
         pointer?.Capture(null);

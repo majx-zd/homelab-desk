@@ -26,6 +26,10 @@ internal static class ServiceDialog
             "RouterOS 6: uses the API service on port 8728 (IP › Services › api must be enabled). Use a user with the 'read' policy plus 'api' / 'rest-api'; " +
             "a dedicated read-only group is a good idea. Shows internet and LAN throughput, packets, each port's link speed and VLANs, DHCP clients, CPU, RAM and temperature. " +
             "WAN interface: leave empty to use the default route's interface, or enter e.g. ether1 or pppoe-out1.",
+        ServiceType.Tailscale =>
+            "Reads the Tailscale client on this PC (tailscale status): every device, online/offline, direct or relayed, traffic, and lets you ping devices. " +
+            "For the whole account (all devices and users, key expiry, updates), also paste an API access token from the admin console: Settings › Keys › Generate access token. " +
+            "Tailnet: leave empty for your default tailnet. Address: leave empty (only for a self-hosted control server).",
         ServiceType.ServerExporter =>
             "Host health (CPU, RAM, disks, network, uptime) from a metrics exporter.\n" +
             "No exporter installed? Fill in the Windows user and password below and Proxmox Desk reads the same numbers over WMI instead " +
@@ -45,6 +49,7 @@ internal static class ServiceDialog
     {
         ServiceType.Synology => "https://nas.lan:5001",
         ServiceType.Jellyfin => "http://st50:8096",
+        ServiceType.Tailscale => "Leave empty (https://api.tailscale.com)",
         ServiceType.MikroTik => "192.168.88.1  (or https://router.lan, or 192.168.88.1:8728)",
         ServiceType.ServerExporter => "http://st50:9182",
         _ => "https://example.lan",
@@ -88,7 +93,7 @@ internal static class ServiceDialog
             var t = Types[Math.Max(0, type.SelectedIndex)];
             help.Text = Help(t);
             url.Watermark = UrlHint(t);
-            var usesUrl = t is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.ServerExporter or ServiceType.Http;
+            var usesUrl = t is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.Tailscale or ServiceType.ServerExporter or ServiceType.Http;
             urlRow.IsVisible = usesUrl;
             selfSigned.IsVisible = usesUrl;
             hostRow.IsVisible = !usesUrl;
@@ -98,11 +103,18 @@ internal static class ServiceDialog
             otpRow.IsVisible = t == ServiceType.Synology;
             ((TextBlock)userRow.Children[0]).Text = t == ServiceType.ServerExporter ? "Windows user" : "User";
             user.Watermark = t switch { ServiceType.WindowsWmi => "Administrator or DOMAIN\\user", ServiceType.MikroTik => "RouterOS user, e.g. monitor", _ => "DSM user name" };
-            secretRow.IsVisible = t is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.WindowsWmi or ServiceType.ServerExporter;
-            ((TextBlock)secretRow.Children[0]).Text = t switch { ServiceType.Jellyfin => "API key", ServiceType.ServerExporter => "Windows password", _ => "Password" };
-            keywordRow.IsVisible = t is ServiceType.Http or ServiceType.MikroTik;
-            ((TextBlock)keywordRow.Children[0]).Text = t == ServiceType.MikroTik ? "WAN interface" : "Keyword";
-            keyword.Watermark = t == ServiceType.MikroTik ? "Optional, e.g. ether1 or pppoe-out1 (auto if empty)" : "Text the page must contain (optional)";
+            secretRow.IsVisible = t is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.Tailscale or ServiceType.WindowsWmi or ServiceType.ServerExporter;
+            ((TextBlock)secretRow.Children[0]).Text = t switch { ServiceType.Jellyfin => "API key", ServiceType.Tailscale => "API token", ServiceType.ServerExporter => "Windows password", _ => "Password" };
+            keywordRow.IsVisible = t is ServiceType.Http or ServiceType.MikroTik or ServiceType.Tailscale;
+            ((TextBlock)keywordRow.Children[0]).Text = t switch { ServiceType.MikroTik => "WAN interface", ServiceType.Tailscale => "Tailnet", _ => "Keyword" };
+            keyword.Watermark = t switch
+            {
+                ServiceType.MikroTik => "Optional, e.g. ether1 or pppoe-out1 (auto if empty)",
+                ServiceType.Tailscale => "Optional, e.g. example.com or you@gmail.com",
+                _ => "Text the page must contain (optional)",
+            };
+            ((TextBlock)urlRow.Children[0]).Text = t == ServiceType.Tailscale ? "API server" : "Address";
+            secret.Watermark = t == ServiceType.Tailscale ? "Optional: tskey-api-…" : "";
         }
         type.SelectionChanged += (_, _) => Refresh();
         Refresh();
@@ -137,7 +149,7 @@ internal static class ServiceDialog
         string? Validate(ServiceConfig s)
         {
             var usesUrl = s.Type is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.ServerExporter or ServiceType.Http;
-            if (usesUrl && string.IsNullOrWhiteSpace(s.Url)) return "Enter the address.";
+            if (usesUrl && s.Type != ServiceType.Tailscale && string.IsNullOrWhiteSpace(s.Url)) return "Enter the address.";
             if (!usesUrl && string.IsNullOrWhiteSpace(s.Host)) return "Enter the host.";
             if (s.Type is ServiceType.Synology or ServiceType.WindowsWmi && string.IsNullOrWhiteSpace(s.Username)) return "Enter the user name.";
             if (s.Type == ServiceType.Tcp && s.Port <= 0) return "Enter the port.";
