@@ -24,6 +24,10 @@ internal static class ServiceDialog
             "Host health (CPU, RAM, disks, network, uptime) from a metrics exporter.\n" +
             "Windows Server: install windows_exporter (github.com/prometheus-community/windows_exporter) and use http://st50:9182.\n" +
             "Linux: install prometheus-node-exporter and use http://host:9100.",
+        ServiceType.WindowsWmi =>
+            "Windows Server health with just a user and password, nothing to install. Host: name or IP (Tailscale works). " +
+            "User: Administrator, or DOMAIN\\user. Uses WinRM (on by default on Windows Server), then DCOM. Port: leave 0 for WinRM's default 5985. " +
+            "Proxmox Desk must run on Windows for this type.",
         ServiceType.Http => "Any web page or API, e.g. https://router.lan. Up if it answers with a status below 400. Optionally require some text in the page.",
         ServiceType.Ping => "Host name or IP to ping, e.g. 192.168.1.1 or st50 (Tailscale).",
         _ => "Host and TCP port that must accept connections, e.g. st50 port 3389 (RDP) or 22 (SSH).",
@@ -44,7 +48,7 @@ internal static class ServiceDialog
         var name = new TextBox { Watermark = "Name, e.g. Synology DS920+ or ST50 Jellyfin", Text = c?.Name ?? "" };
         var url = new TextBox { Text = c?.Url ?? "" };
         var host = new TextBox { Watermark = "Host or IP (Tailscale names work)", Text = c?.Host ?? "" };
-        var port = new NumericUpDown { Minimum = 1, Maximum = 65535, Value = c?.Port is > 0 ? c.Port : 22, FormatString = "0", ShowButtonSpinner = false, Width = 110 };
+        var port = new NumericUpDown { Minimum = 0, Maximum = 65535, Value = c?.Port ?? 0, FormatString = "0", ShowButtonSpinner = false, Width = 110 };
         var user = new TextBox { Watermark = "DSM user name", Text = c?.Username ?? "" };
         var secret = new TextBox { PasswordChar = '●', Text = ProfileStore.Unprotect(c?.ProtectedSecret) ?? "" };
         var selfSigned = new CheckBox { Content = "Allow self-signed certificate", IsChecked = c?.AllowSelfSigned ?? false };
@@ -73,9 +77,10 @@ internal static class ServiceDialog
             urlRow.IsVisible = usesUrl;
             selfSigned.IsVisible = usesUrl;
             hostRow.IsVisible = !usesUrl;
-            portRow.IsVisible = t == ServiceType.Tcp;
-            userRow.IsVisible = t == ServiceType.Synology;
-            secretRow.IsVisible = t is ServiceType.Synology or ServiceType.Jellyfin;
+            portRow.IsVisible = t is ServiceType.Tcp or ServiceType.WindowsWmi;
+            userRow.IsVisible = t is ServiceType.Synology or ServiceType.WindowsWmi;
+            user.Watermark = t == ServiceType.WindowsWmi ? "Administrator or DOMAIN\\user" : "DSM user name";
+            secretRow.IsVisible = t is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.WindowsWmi;
             ((TextBlock)secretRow.Children[0]).Text = t == ServiceType.Jellyfin ? "API key" : "Password";
             keywordRow.IsVisible = t == ServiceType.Http;
         }
@@ -103,8 +108,9 @@ internal static class ServiceDialog
             var usesUrl = s.Type is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.ServerExporter or ServiceType.Http;
             if (usesUrl && string.IsNullOrWhiteSpace(s.Url)) return "Enter the address.";
             if (!usesUrl && string.IsNullOrWhiteSpace(s.Host)) return "Enter the host.";
-            if (s.Type == ServiceType.Synology && string.IsNullOrWhiteSpace(s.Username)) return "Enter the DSM user name.";
-            if (s.Type is ServiceType.Synology or ServiceType.Jellyfin && string.IsNullOrEmpty(secret.Text))
+            if (s.Type is ServiceType.Synology or ServiceType.WindowsWmi && string.IsNullOrWhiteSpace(s.Username)) return "Enter the user name.";
+            if (s.Type == ServiceType.Tcp && s.Port <= 0) return "Enter the port.";
+            if (s.Type is ServiceType.Synology or ServiceType.Jellyfin or ServiceType.WindowsWmi && string.IsNullOrEmpty(secret.Text))
                 return s.Type == ServiceType.Jellyfin ? "Enter the Jellyfin API key." : "Enter the password.";
             return null;
         }

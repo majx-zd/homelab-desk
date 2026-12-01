@@ -262,6 +262,7 @@ public static class HomelabIcons
         ServiceType.ServerExporter => Tower,
         ServiceType.Http => Globe,
         ServiceType.Ping => Ping,
+        ServiceType.WindowsWmi => Tower,
         _ => Plug,
     };
 
@@ -269,7 +270,7 @@ public static class HomelabIcons
     {
         ServiceType.Synology => Color.FromRgb(0x4F, 0xA3, 0xF7),
         ServiceType.Jellyfin => Color.FromRgb(0xAA, 0x5C, 0xC3),
-        ServiceType.ServerExporter => Color.FromRgb(0x7E, 0x8C, 0xE0),
+        ServiceType.ServerExporter or ServiceType.WindowsWmi => Color.FromRgb(0x7E, 0x8C, 0xE0),
         ServiceType.Http => Color.FromRgb(0x81, 0xC7, 0x84),
         ServiceType.Ping => Color.FromRgb(0xFF, 0xB7, 0x4D),
         _ => Color.FromRgb(0x90, 0xA4, 0xAE),

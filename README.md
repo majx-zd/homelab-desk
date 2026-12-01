@@ -12,6 +12,7 @@ It shows your whole cluster at a glance and has a built-in VNC console, so you d
 - **Homelab tab.** Monitor everything else on your network next to Proxmox. Click *+ Add service* and pick a type:
   - **Synology NAS** (DSM API): CPU, RAM, network, temperature, uptime, every volume and every disk with temperature and SMART status. Use an admin account without 2-step verification.
   - **Jellyfin**: active streams (who, what, direct play or transcode, paused), sessions and library counts. Needs an API key from *Dashboard › API Keys*.
+  - **Windows server (user + password)**: CPU, RAM, disks, network and uptime over WMI (WinRM, falling back to DCOM). Nothing to install on the server. Only works when Proxmox Desk runs on Windows.
   - **Windows / Linux server**: CPU, RAM, disks, network and uptime from [windows_exporter](https://github.com/prometheus-community/windows_exporter) (port 9182) or node_exporter (port 9100).
   - **Website / HTTP**: status code, response time, optional keyword and TLS certificate expiry.
   - **Ping** and **TCP port** checks.

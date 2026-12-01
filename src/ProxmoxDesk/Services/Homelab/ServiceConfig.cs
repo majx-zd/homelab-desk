@@ -1,6 +1,6 @@
 namespace ProxmoxDesk.Services.Homelab;
 
-public enum ServiceType { Synology, Jellyfin, ServerExporter, Http, Ping, Tcp }
+public enum ServiceType { Synology, Jellyfin, WindowsWmi, ServerExporter, Http, Ping, Tcp }
 
 public enum ServiceStatus { Unknown, Up, Warning, Down }
 
@@ -29,6 +29,7 @@ public sealed class ServiceConfig
         ServiceType.Synology => "Synology NAS",
         ServiceType.Jellyfin => "Jellyfin",
         ServiceType.ServerExporter => "Windows / Linux server (exporter)",
+        ServiceType.WindowsWmi => "Windows server (user + password)",
         ServiceType.Http => "Website / HTTP",
         ServiceType.Ping => "Ping",
         _ => "TCP port",

@@ -292,6 +292,8 @@ async def syno_auth(request):
 
 async def syno_entry(request):
     q = request.query
+    if q.get("api") == "SYNO.API.Auth":
+        return await syno_auth(request)
     if q.get("_sid") != "mock-sid":
         return syno(ok=False, code=119)
     api = q.get("api")

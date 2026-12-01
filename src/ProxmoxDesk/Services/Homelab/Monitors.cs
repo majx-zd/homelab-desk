@@ -39,6 +39,7 @@ public static class MonitorFactory
         ServiceType.ServerExporter => new ExporterMonitor(c),
         ServiceType.Http => new HttpMonitor(c),
         ServiceType.Ping => new PingMonitor(c),
+        ServiceType.WindowsWmi => new WmiMonitor(c, secret ?? ""),
         _ => new TcpMonitor(c),
     };
 
@@ -55,10 +56,20 @@ public static class MonitorFactory
         return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
     }
 
+    private static readonly int[] TlsPorts = { 443, 5001, 8443, 9443, 8006, 8920 };
+
+    /// <summary>Normalises what the user typed: adds a scheme (https for well-known TLS ports such as DSM's 5001), drops #fragments.</summary>
     internal static string BaseUrl(ServiceConfig c)
     {
-        var u = c.Url.Trim().TrimEnd('/');
-        if (!u.Contains("://")) u = "http://" + u;
+        var u = c.Url.Trim();
+        var hash = u.IndexOf('#');
+        if (hash >= 0) u = u[..hash];
+        u = u.TrimEnd('/');
+        if (!u.Contains("://"))
+        {
+            var port = Uri.TryCreate("http://" + u, UriKind.Absolute, out var probe) ? probe.Port : 80;
+            u = (TlsPorts.Contains(port) ? "https://" : "http://") + u;
+        }
         return u;
     }
 
@@ -81,14 +92,35 @@ public sealed class SynologyMonitor : IServiceMonitor
     private readonly string _password;
     private readonly HttpClient _http;
     private string? _sid;
+    private string _base;
 
-    public SynologyMonitor(ServiceConfig c, string password) { _c = c; _password = password; _http = MonitorFactory.Http(c); }
+    public SynologyMonitor(ServiceConfig c, string password)
+    {
+        _c = c; _password = password; _http = MonitorFactory.Http(c);
+        _base = MonitorFactory.BaseUrl(c);
+        // Users often paste the DSM page URL (…/webman/index.cgi); keep only scheme://host:port
+        if (Uri.TryCreate(_base, UriKind.Absolute, out var u)) _base = u.GetLeftPart(UriPartial.Authority);
+    }
 
     private async Task<JsonElement> Call(string api, int version, string method, CancellationToken ct, string cgi = "entry.cgi", string extra = "")
     {
-        var url = $"{MonitorFactory.BaseUrl(_c)}/webapi/{cgi}?api={api}&version={version}&method={method}{extra}";
+        var url = $"{_base}/webapi/{cgi}?api={api}&version={version}&method={method}{extra}";
         if (_sid is not null) url += "&_sid=" + Uri.EscapeDataString(_sid);
-        using var doc = JsonDocument.Parse(await _http.GetStringAsync(url, ct));
+        using var resp = await _http.GetAsync(url, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            // Plain http sent to DSM's https port answers 400 "The plain HTTP request was sent to HTTPS port"
+            if ((int)resp.StatusCode == 400 && _base.StartsWith("http://"))
+            {
+                _base = "https://" + _base[7..];
+                return await Call(api, version, method, ct, cgi, extra);
+            }
+            throw new HttpRequestException($"DSM answered {(int)resp.StatusCode} {resp.ReasonPhrase} for {url.Split('?')[0]}", null, resp.StatusCode);
+        }
+        if (!body.TrimStart().StartsWith("{"))
+            throw new HttpRequestException($"{_base} doesn't look like DSM (no JSON from /webapi). Check the address and port (usually 5000 http / 5001 https).");
+        using var doc = JsonDocument.Parse(body);
         var root = doc.RootElement.Clone();
         if (!root.TryGetProperty("success", out var ok) || !ok.GetBoolean())
         {
@@ -102,7 +134,8 @@ public sealed class SynologyMonitor : IServiceMonitor
     {
         public SynologyException(int code) : base(code switch
         {
-            400 => "Wrong user name or password",
+            400 => "Wrong user name or password (for a domain/LDAP user include the domain)",
+            102 or 103 or 104 => "This DSM version doesn't offer the requested API",
             401 => "Account disabled",
             402 => "Permission denied (use an administrator account)",
             403 or 404 or 406 => "Account uses 2-step verification; use an account without it",
@@ -116,8 +149,11 @@ public sealed class SynologyMonitor : IServiceMonitor
     private async Task Login(CancellationToken ct)
     {
         _sid = null;
-        var d = await Call("SYNO.API.Auth", 3, "login", ct, "auth.cgi",
-            $"&account={Uri.EscapeDataString(_c.Username)}&passwd={Uri.EscapeDataString(_password)}&session=ProxmoxDesk&format=sid");
+        var args = $"&account={Uri.EscapeDataString(_c.Username)}&passwd={Uri.EscapeDataString(_password)}&session=ProxmoxDesk&format=sid";
+        JsonElement d;
+        try { d = await Call("SYNO.API.Auth", 6, "login", ct, "entry.cgi", args); }        // DSM 7
+        catch (SynologyException e) when (e.Code is < 400 or > 410) { d = await Call("SYNO.API.Auth", 3, "login", ct, "auth.cgi", args); } // DSM 6
+        catch (HttpRequestException) { d = await Call("SYNO.API.Auth", 3, "login", ct, "auth.cgi", args); }
         _sid = d.GetProperty("sid").GetString();
     }
 
@@ -365,7 +401,13 @@ public sealed class ExporterMonitor : IServiceMonitor
         {
             var url = MonitorFactory.BaseUrl(_c);
             if (!url.EndsWith("/metrics")) url += "/metrics";
-            var samples = Parse(await _http.GetStringAsync(url, ct));
+            string text;
+            try { text = await _http.GetStringAsync(url, ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested && ex is TaskCanceledException or HttpRequestException { StatusCode: null })
+            {
+                return ServiceSnapshot.Down($"Nothing answered on {url} ({MonitorFactory.Describe(ex)}). Install windows_exporter on the server and allow TCP 9182 in its firewall, or use the 'Windows server (user + password)' type instead.");
+            }
+            var samples = Parse(text);
             var isWindows = samples.Any(x => x.Name.StartsWith("windows_"));
             return isWindows ? Windows(samples) : Linux(samples);
         }
