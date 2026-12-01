@@ -48,6 +48,8 @@ public sealed class ServiceConfig
     /// <summary>Show a Remote Desktop button on Windows server tiles.</summary>
     public bool EnableRdp { get; set; } = true;
     public int RdpPort { get; set; } = 3389;
+    /// <summary>Open Remote Desktop full screen (true) or in a maximized, resizable window (false).</summary>
+    public bool RdpFullScreen { get; set; } = true;
 
     public static string TypeName(ServiceType t) => t switch
     {

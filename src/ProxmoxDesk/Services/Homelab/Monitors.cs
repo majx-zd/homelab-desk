@@ -449,13 +449,15 @@ public sealed class ExporterMonitor : IServiceMonitor
             if (!url.EndsWith("/metrics")) url += "/metrics";
             string text;
             try { text = await _http.GetStringAsync(url, ct); }
-            catch (Exception ex) when (!ct.IsCancellationRequested && ex is TaskCanceledException or HttpRequestException { StatusCode: null })
+            catch (Exception ex) when (!ct.IsCancellationRequested && ex is TaskCanceledException or HttpRequestException)
             {
                 if (await TryWmi(ct) is { } viaWmi)
                 {
                     if (viaWmi.Status != ServiceStatus.Down) return viaWmi;
                     return ServiceSnapshot.Down($"No windows_exporter on {url}, and the Windows login failed too: {viaWmi.Subtitle}");
                 }
+                if (ex is HttpRequestException { StatusCode: not null } h)
+                    return ServiceSnapshot.Down($"{url} answered {(int)h.StatusCode.Value} {h.StatusCode}: that's not windows_exporter (it uses port 9182, e.g. http://host:9182). Or fill in the Windows user and password, or use the 'Windows server (user + password)' type.");
                 return ServiceSnapshot.Down($"Nothing answered on {url} ({MonitorFactory.Describe(ex)}). Install windows_exporter on the server and allow TCP 9182 in its firewall, or use the 'Windows server (user + password)' type instead.");
             }
             var samples = Parse(text);

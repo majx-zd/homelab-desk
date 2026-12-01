@@ -72,7 +72,9 @@ internal static class ServiceDialog
         var interval = new NumericUpDown { Minimum = 3, Maximum = 3600, Value = c?.IntervalSeconds ?? 10, FormatString = "0", Width = 110 };
         var rdp = new CheckBox { Content = "Remote Desktop button", IsChecked = c?.EnableRdp ?? true };
         var rdpPort = new NumericUpDown { Minimum = 1, Maximum = 65535, Value = c?.RdpPort is > 0 ? c.RdpPort : 3389, FormatString = "0", ShowButtonSpinner = false, Width = 110 };
-        var rdpRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { rdp, new TextBlock { Text = "RDP port", VerticalAlignment = VerticalAlignment.Center }, rdpPort } };
+        var rdpFull = new CheckBox { Content = "Full screen", IsChecked = c?.RdpFullScreen ?? true };
+        ToolTip.SetTip(rdpFull, "Off: opens in a maximized window you can resize (the remote screen follows the window size).");
+        var rdpRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { rdp, rdpFull, new TextBlock { Text = "RDP port", VerticalAlignment = VerticalAlignment.Center }, rdpPort } };
         var wide = new CheckBox { Content = "Wide tile", IsChecked = c?.Wide ?? false };
         var help = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0x8A, 0x93, 0xA0)) };
         var result = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, IsVisible = false };
@@ -143,6 +145,7 @@ internal static class ServiceDialog
             Wide = wide.IsChecked == true,
             EnableRdp = rdp.IsChecked == true,
             RdpPort = (int)(rdpPort.Value ?? 3389),
+            RdpFullScreen = rdpFull.IsChecked == true,
             ProtectedDeviceId = ProfileStore.Protect(deviceId),
         };
 

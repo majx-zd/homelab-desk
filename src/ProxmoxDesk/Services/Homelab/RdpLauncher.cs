@@ -45,12 +45,21 @@ public static class RdpLauncher
                 Directory.CreateDirectory(dir);
                 var safe = string.Concat(c.Name.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
                 var file = Path.Combine(dir, $"{safe}.rdp");
+                // Size the session to this PC's screen. Without explicit sizes mstsc picks a small default desktop and
+                // its window can't grow past it (no maximize, no dragging bigger).
+                int sw = GetSystemMetrics(0), sh = GetSystemMetrics(1);
+                if (sw < 800 || sh < 600) { sw = 1920; sh = 1080; }
                 var lines = new List<string>
                 {
                     $"full address:s:{target}",
-                    "screen mode id:i:1",
-                    "smart sizing:i:1",
+                    c.RdpFullScreen ? "screen mode id:i:2" : "screen mode id:i:1",
+                    $"desktopwidth:i:{sw}",
+                    $"desktopheight:i:{sh}",
+                    // windowed: start maximized (show state 3); resizing then changes the remote resolution
+                    $"winposstr:s:0,{(c.RdpFullScreen ? 1 : 3)},0,0,{sw},{sh}",
                     "dynamic resolution:i:1",
+                    "smart sizing:i:0",
+                    "displayconnectionbar:i:1",
                     "use multimon:i:0",
                     "redirectclipboard:i:1",
                     "authentication level:i:2",
@@ -67,7 +76,7 @@ public static class RdpLauncher
             psi.ArgumentList.Add($"/v:{target}");
             if (user.Length > 0) psi.ArgumentList.Add($"/u:{user}");
             if (!string.IsNullOrEmpty(password)) psi.ArgumentList.Add($"/p:{password}");
-            psi.ArgumentList.Add("/dynamic-resolution");
+            psi.ArgumentList.Add(c.RdpFullScreen ? "/f" : "/dynamic-resolution");
             psi.ArgumentList.Add("+clipboard");
             Process.Start(psi);
             return null;
@@ -96,6 +105,9 @@ public static class RdpLauncher
         public string? TargetAlias;
         public string UserName;
     }
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
 
     [DllImport("advapi32.dll", EntryPoint = "CredWriteW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CredWrite(ref CREDENTIAL credential, uint flags);
