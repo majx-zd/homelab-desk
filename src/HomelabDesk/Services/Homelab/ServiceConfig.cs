@@ -54,6 +54,23 @@ public sealed class ServiceConfig
     /// <summary>Open Remote Desktop full screen (true) or in a maximized, resizable window (false).</summary>
     public bool RdpFullScreen { get; set; } = true;
 
+    /// <summary>
+    /// An exporter/WMI/HTTP tile pointed at port 8006 is a Proxmox server added with the wrong type:
+    /// turn it into a Proxmox VE tile that uses the Proxmox tab's login. Returns true if it changed.
+    /// </summary>
+    public bool FixProxmoxType()
+    {
+        if (Type is not (ServiceType.ServerExporter or ServiceType.WindowsWmi or ServiceType.Http)) return false;
+        var addr = Type == ServiceType.WindowsWmi ? $"{Host}:{Port}" : Url;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(addr, @":8006(\b|/|$)")) return false;
+        Type = ServiceType.Proxmox;
+        if (Url.Length == 0) Url = $"https://{Host}:8006";
+        Username = ""; ProtectedSecret = null;   // those were Windows credentials
+        AllowSelfSigned = true;
+        RowLayout.Clear();
+        return true;
+    }
+
     public static string TypeName(ServiceType t) => t switch
     {
         ServiceType.Proxmox => "Proxmox VE",

@@ -195,6 +195,13 @@ internal static class ServiceDialog
 
         string? Validate(ServiceConfig s)
         {
+            var probe = new ServiceConfig { Type = s.Type, Url = s.Url, Host = s.Host, Port = s.Port };
+            if (probe.FixProxmoxType())
+            {
+                type.SelectedIndex = Array.IndexOf(Types, ServiceType.Proxmox);
+                user.Text = ""; secret.Text = ""; selfSigned.IsChecked = true;
+                return "Port 8006 is Proxmox, so this is now the 'Proxmox VE' type (it uses the Proxmox tab's login). Press Test or Save again.";
+            }
             var usesUrl = s.Type is ServiceType.Proxmox or ServiceType.Synology or ServiceType.Jellyfin or ServiceType.MikroTik or ServiceType.Tailscale or ServiceType.ServerExporter or ServiceType.Http;
             if (usesUrl && s.Type != ServiceType.Tailscale && string.IsNullOrWhiteSpace(s.Url)) return "Enter the address.";
             if (!usesUrl && string.IsNullOrWhiteSpace(s.Host)) return "Enter the host.";

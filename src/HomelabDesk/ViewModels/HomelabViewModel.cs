@@ -321,6 +321,9 @@ public sealed partial class HomelabViewModel : ObservableObject, IDisposable
     {
         _settings = settings;
         _dialogs = dialogs;
+        var fixedAny = false;
+        foreach (var c in settings.Services) fixedAny |= c.FixProxmoxType();
+        if (fixedAny) { try { ProfileStore.Save(settings); } catch { } }
         foreach (var c in settings.Services) Services.Add(new ServiceTileViewModel(c, dialogs));
         Selected = Services.FirstOrDefault();
         _layoutLocked = settings.TilesLocked;
