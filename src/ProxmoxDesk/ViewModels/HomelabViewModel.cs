@@ -323,6 +323,31 @@ public sealed partial class HomelabViewModel : ObservableObject, IDisposable
         _dialogs = dialogs;
         foreach (var c in settings.Services) Services.Add(new ServiceTileViewModel(c, dialogs));
         Selected = Services.FirstOrDefault();
+        _layoutLocked = settings.TilesLocked;
+    }
+
+    /// <summary>Locked: tiles stay put (clicks still open details). Unlocked: drag tiles anywhere.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LockText), nameof(HintText))]
+    private bool _layoutLocked;
+    public string LockText => LayoutLocked ? "Layout locked" : "Layout unlocked";
+    public string HintText => LayoutLocked
+        ? "Click a tile for details · right-click for options · unlock to move tiles"
+        : "Drag tiles anywhere · click for details · right-click for options";
+    partial void OnLayoutLockedChanged(bool value) { _settings.TilesLocked = value; Save(); }
+
+    [RelayCommand]
+    private void ToggleLock() => LayoutLocked = !LayoutLocked;
+
+    /// <summary>Raised to put every tile back into automatic rows.</summary>
+    public event Action? LayoutReset;
+
+    [RelayCommand]
+    private void AutoArrange()
+    {
+        foreach (var s in Services) { s.Config.X = null; s.Config.Y = null; }
+        Save();
+        LayoutReset?.Invoke();
     }
 
     public ObservableCollection<ServiceTileViewModel> Services { get; } = new();
@@ -432,6 +457,7 @@ public sealed partial class HomelabViewModel : ObservableObject, IDisposable
     }
 
     public void DragFinished() => Save();
+    public void SaveLayout() => Save();
 
     public void Dispose()
     {

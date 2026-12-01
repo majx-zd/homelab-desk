@@ -115,9 +115,23 @@
         <StackPanel Orientation="Horizontal" Spacing="12">
           <TextBlock Classes="h1" Text="Overview" />
           <TextBlock Text="{Binding SummaryText}" Classes="muted" VerticalAlignment="Center" />
-          <TextBlock Text="Click a tile for details · drag to move · right-click for options" Classes="muted" FontSize="11" VerticalAlignment="Center" Margin="12,0,0,0" />
+          <TextBlock Text="{Binding HintText}" Classes="muted" FontSize="11" VerticalAlignment="Center" Margin="12,0,0,0" />
         </StackPanel>
-        <Button Grid.Column="2" Classes="accent" Content="+ Add service" Command="{Binding AddServiceCommand}" />
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+          <Button Content="Auto-arrange" Command="{Binding AutoArrangeCommand}" IsVisible="{Binding !LayoutLocked}"
+                  ToolTip.Tip="Put every tile back into neat rows" />
+          <ToggleButton IsChecked="{Binding LayoutLocked}" Classes="lock"
+                        ToolTip.Tip="Lock the layout so tiles can't be moved by accident">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <PathIcon Width="13" Height="13" IsVisible="{Binding LayoutLocked}"
+                        Data="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 0 1 6 0v3z" />
+              <PathIcon Width="13" Height="13" IsVisible="{Binding !LayoutLocked}"
+                        Data="M17 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-4V7a3 3 0 0 1 6 0v1h2V7a5 5 0 0 0-5-5z" />
+              <TextBlock Text="{Binding LockText}" />
+            </StackPanel>
+          </ToggleButton>
+          <Button Classes="accent" Content="+ Add service" Command="{Binding AddServiceCommand}" />
+        </StackPanel>
       </Grid>
       <Border Classes="panel" Padding="30" IsVisible="{Binding IsEmpty}" HorizontalAlignment="Left" MaxWidth="640">
         <StackPanel Spacing="10">
@@ -130,13 +144,13 @@
         <ItemsControl Name="HomelabTiles" ItemsSource="{Binding Services}">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>
-              <WrapPanel />
+              <c:TilePanel />
             </ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:ServiceTileViewModel">
               <Border Classes="card homelabTile" Classes.dragging="{Binding IsDragging}" Width="{Binding TileWidth}" Padding="16,12" Margin="0,0,12,12" VerticalAlignment="Top"
-                      Cursor="SizeAll">
+                      Classes.movable="{Binding !$parent[ItemsControl].((vm:HomelabViewModel)DataContext).LayoutLocked}">
                 <StackPanel Spacing="6">
                   <Grid ColumnDefinitions="Auto,*,Auto">
                     <Border Width="28" Height="28" CornerRadius="7" Background="{Binding AccentDim}">

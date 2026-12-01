@@ -37,6 +37,9 @@ public sealed class ServiceConfig
     public bool ShowFooter { get; set; } = true;
     /// <summary>Sections in display order with visibility. Sections not listed are shown after these.</summary>
     public List<RowPref> RowLayout { get; set; } = new();
+    /// <summary>Position on the Overview (pixels from the top-left). Null = placed automatically.</summary>
+    public double? X { get; set; }
+    public double? Y { get; set; }
 
     public string EffectiveSize => Size.Length > 0 ? Size : Wide ? "wide" : "normal";
 

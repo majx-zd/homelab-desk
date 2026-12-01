@@ -36,6 +36,8 @@ public sealed class AppSettings
     public List<TileConfig>? OverviewTiles { get; set; }
     /// <summary>Other homelab services shown on the Homelab tab.</summary>
     public List<Homelab.ServiceConfig> Services { get; set; } = new();
+    /// <summary>Overview tiles can't be dragged while locked.</summary>
+    public bool TilesLocked { get; set; }
 }
 
 public sealed class TileConfig

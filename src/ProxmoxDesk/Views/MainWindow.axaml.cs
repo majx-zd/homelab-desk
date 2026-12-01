@@ -42,6 +42,9 @@ public partial class MainWindow : Window
         if (_vm is not null) await _vm.DisposeAsync();
         _vm = new MainViewModel(client, new Dialogs(this), _settings);
         DataContext = _vm;
+        _vm.Homelab.LayoutReset += OnLayoutReset;
+        _vm.Homelab.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(HomelabViewModel.LayoutLocked)) OnLockChanged(); };
+        Avalonia.Threading.Dispatcher.UIThread.Post(OnLockChanged, Avalonia.Threading.DispatcherPriority.Loaded);
         RootPanel.IsVisible = true;
         Title = $"Proxmox Desk – {client.Host}";
         await _vm.StartAsync();
@@ -101,9 +104,11 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------------------ drag homelab tiles to reorder
 
-    private ServiceTileViewModel? _dragTile, _lastSwap;
-    private Point _dragStart;
+    private ServiceTileViewModel? _dragTile;
+    private Point _dragStart, _tileStart;
     private bool _dragging;
+
+    private TilePanel? TilesPanel => HomelabTiles.ItemsPanelRoot as TilePanel;
 
     private void HookTileDragging()
     {
@@ -119,28 +124,54 @@ public partial class MainWindow : Window
             }
             if (!props.IsLeftButtonPressed) return;
             if (TileAt(e.Source as Visual) is not { } tile) return;
-            _dragTile = tile; _lastSwap = null; _dragging = false;
+            _dragTile = tile; _dragging = false;
             _dragStart = e.GetPosition(host);
+            var cont = TileContainer(tile);
+            _tileStart = cont is not null && TilesPanel?.Rects.TryGetValue(cont, out var r) == true ? r.Position : default;
         });
         host.AddHandler(PointerMovedEvent, (_, e) =>
         {
-            if (_dragTile is null || _vm is null) return;
+            if (_dragTile is null || _vm is null || TilesPanel is not { } panel) return;
             var pos = e.GetPosition(host);
             if (!_dragging)
             {
                 if (Math.Abs(pos.X - _dragStart.X) + Math.Abs(pos.Y - _dragStart.Y) < 8) return;
+                if (_vm.Homelab.LayoutLocked) { _dragTile = null; return; }   // locked: a drag is neither a move nor a click
                 _dragging = true;
                 _dragTile.IsDragging = true;
                 e.Pointer.Capture(host);
+                PinAll(panel);   // from now on every tile keeps its place
+                panel.DragTile = _dragTile;
             }
-            var target = TileAt(host.InputHitTest(pos) as Visual);
-            if (target is null || target == _dragTile) { _lastSwap = null; return; }
-            if (target == _lastSwap) return;   // avoid flip-flopping between tiles of different sizes
-            _vm.Homelab.MoveTo(_dragTile, _vm.Homelab.Services.IndexOf(target));
-            _lastSwap = target;
+            var maxX = Math.Max(0, panel.Bounds.Width - 40);
+            panel.DragPos = new Point(Math.Clamp(_tileStart.X + pos.X - _dragStart.X, 0, maxX), Math.Max(0, _tileStart.Y + pos.Y - _dragStart.Y));
+            panel.InvalidateMeasure();
         });
         host.AddHandler(PointerReleasedEvent, (_, e) => EndDrag(e.Pointer));
         host.AddHandler(PointerCaptureLostEvent, (_, _) => EndDrag(null));
+    }
+
+    private Control? TileContainer(ServiceTileViewModel tile) =>
+        TilesPanel?.Children.FirstOrDefault(c => c.DataContext == tile);
+
+    /// <summary>Stores where every tile is shown right now as its saved position.</summary>
+    private static void PinAll(TilePanel panel)
+    {
+        foreach (var (c, r) in panel.Rects)
+            if (c.DataContext is ServiceTileViewModel vm && vm != panel.DragTile)
+            {
+                vm.Config.X = r.X; vm.Config.Y = r.Y;
+            }
+    }
+
+    private void OnLayoutReset()
+    {
+        if (TilesPanel is { } p) { p.Priority = null; p.InvalidateMeasure(); }
+    }
+
+    private void OnLockChanged()
+    {
+        if (TilesPanel is { } p && _vm is not null) p.InvalidateMeasure();
     }
 
     /// <summary>Right-click menu on a tile, so Customize stays reachable even with the footer hidden.</summary>
@@ -185,11 +216,22 @@ public partial class MainWindow : Window
     {
         if (_dragTile is null) return;
         var was = _dragging;
-        if (!was && pointer is not null) _vm?.Homelab.OpenDetailCommand.Execute(_dragTile);   // a click, not a drag: open details
-        _dragTile.IsDragging = false;
-        _dragTile = null; _lastSwap = null; _dragging = false;
+        var tile = _dragTile;
+        if (!was && pointer is not null) _vm?.Homelab.OpenDetailCommand.Execute(tile);   // a click, not a drag: open details
+        tile.IsDragging = false;
+        _dragTile = null; _dragging = false;
         pointer?.Capture(null);
-        if (was) _vm?.Homelab.DragFinished();
+        if (!was || TilesPanel is not { } panel) return;
+        // Drop: snap to the grid; tiles in the way move down, then everything keeps its new place.
+        tile.Config.X = TilePanel.SnapTo(panel.DragPos.X);
+        tile.Config.Y = TilePanel.SnapTo(panel.DragPos.Y);
+        panel.DragTile = null;
+        panel.Priority = tile;
+        panel.InvalidateMeasure();
+        panel.UpdateLayout();
+        PinAll(panel);
+        panel.Priority = null;
+        _vm?.Homelab.DragFinished();
     }
 
     private static ServiceTileViewModel? TileAt(Visual? v)
