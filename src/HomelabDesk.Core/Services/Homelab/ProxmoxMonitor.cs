@@ -1,5 +1,6 @@
 using System.Net;
 using ProxmoxDesk.Api;
+using ProxmoxDesk.Services.Hardware;
 using ProxmoxDesk.ViewModels;
 
 namespace ProxmoxDesk.Services.Homelab;
@@ -94,7 +95,9 @@ public sealed class ProxmoxMonitor : IServiceMonitor
                 Drop();   // ticket expired (2 h): sign in again
                 res = await (await Client(ct)).GetResourcesAsync(ct);
             }
-            return Build(res);
+            var snap = Build(res);
+            await AddDrives(snap, res, ct);
+            return snap;
         }
         catch (UntrustedCertificateException)
         {
@@ -166,6 +169,44 @@ public sealed class ProxmoxMonitor : IServiceMonitor
             if (pct >= 90) s.Problem(ServiceStatus.Warning, $"Storage {label} is {pct:0}% full");
         }
         return s;
+    }
+
+    private readonly Dictionary<string, List<DriveReport>> _drives = new();
+    private readonly Dictionary<string, string> _driveErrors = new();
+    private DateTime _drivesAt;
+
+    /// <summary>SMART health of every node's physical disks (read every 10 minutes; needs Sys.Audit on the node).</summary>
+    private async Task AddDrives(ServiceSnapshot s, List<ClusterResource> res, CancellationToken ct)
+    {
+        var online = res.Where(r => r.Type == "node" && r.Status == "online" && r.Node is not null).Select(r => r.Node!).ToList();
+        if (DateTime.UtcNow - _drivesAt >= TimeSpan.FromMinutes(10) && _client is { } client)
+        {
+            _drivesAt = DateTime.UtcNow;
+            await Task.WhenAll(online.Select(async n =>
+            {
+                try { _drives[n] = await client.GetDriveHealthAsync(n, ct); _driveErrors.Remove(n); }
+                catch (Exception ex) when (!ct.IsCancellationRequested) { _driveErrors[n] = ex.Message.Split('\n')[0]; }
+            }));
+        }
+        var many = online.Count > 1;
+        var all = online.SelectMany(n => _drives.GetValueOrDefault(n) ?? new()).ToList();
+        int bad = all.Count(d => d.Status == DriveStatus.Bad), caution = all.Count(d => d.Status == DriveStatus.Caution);
+        if (bad + caution > 0) s.Subtitle = $"⚠ {(bad > 0 ? $"{bad} drive{(bad == 1 ? "" : "s")} bad – replace" : $"{caution} drive{(caution == 1 ? "" : "s")} caution")} · " + s.Subtitle;
+        foreach (var n in online)
+        {
+            if (_driveErrors.TryGetValue(n, out var err) && !_drives.ContainsKey(n))
+            {
+                s.Rows.Add(new TileRow(many ? $"{n} drives" : "Drives", "SMART not readable: " + err, group: "Drive health"));
+                continue;
+            }
+            foreach (var d in _drives.GetValueOrDefault(n) ?? new())
+            {
+                s.Rows.Add(TileRow.Drive((many ? n + " · " : "") + d.ShortTitle, d, "Drive health"));
+                if (d.Status is DriveStatus.Bad or DriveStatus.Caution)
+                    foreach (var w in d.Warnings.Where(w => w.Severity >= DriveStatus.Caution))
+                        s.Problem(ServiceStatus.Warning, $"Drive {(many ? n + " " : "")}{d.Name} ({d.Model}): {w.Text}");
+            }
+        }
     }
 
     private static string Gb(long bytes) => bytes >= 1L << 40 ? $"{bytes / (double)(1L << 40):0.0} TiB" : $"{bytes / (double)(1L << 30):0.0} GiB";
