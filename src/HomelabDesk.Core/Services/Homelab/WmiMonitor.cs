@@ -163,8 +163,65 @@ public sealed class WmiMonitor : IServiceMonitor
             if (pct >= 90) warn.Add($"{id} {pct:0}% full");
         }
         if (memPct >= 95) warn.Add($"RAM {memPct:0}%");
+        foreach (var r in Drives(s))
+        {
+            snap.Rows.Add(TileRow.Drive(r.ShortTitle, r, "Drive health"));
+            foreach (var w in r.Warnings.Where(w => w.Severity >= Hardware.DriveStatus.Caution)) warn.Add($"{r.Name}: {w.Text}");
+        }
         if (warn.Count > 0) { foreach (var w in warn) snap.Problem(ServiceStatus.Warning, w); snap.Subtitle = "⚠ " + string.Join(", ", warn); }
         return snap;
+    }
+
+    private List<Hardware.DriveReport> _drives = new();
+    private DateTime _drivesAt;
+
+    /// <summary>
+    /// Physical disks from Windows Storage Management (MSFT_PhysicalDisk) with their reliability counters
+    /// (power-on hours, temperature, wear, uncorrected errors). Read every 10 minutes; needs admin rights.
+    /// </summary>
+    private List<Hardware.DriveReport> Drives(CimSession s)
+    {
+        if (DateTime.UtcNow - _drivesAt < TimeSpan.FromMinutes(10)) return _drives;
+        _drivesAt = DateTime.UtcNow;
+        const string ns = @"root\Microsoft\Windows\Storage";
+        var list = new List<Hardware.DriveReport>();
+        try
+        {
+            foreach (var pd in s.QueryInstances(ns, "WQL", "SELECT * FROM MSFT_PhysicalDisk"))
+            {
+                string P(string n) => pd.CimInstanceProperties[n]?.Value?.ToString()?.Trim() ?? "";
+                var media = D(pd, "MediaType"); var bus = D(pd, "BusType");
+                var r = new Hardware.DriveReport
+                {
+                    Name = "Disk " + P("DeviceId"),
+                    Model = P("FriendlyName") is { Length: > 0 } fn ? fn : P("Model"),
+                    Serial = P("SerialNumber"),
+                    Size = (long)D(pd, "Size"),
+                    Kind = bus == 17 ? "NVMe" : media == 4 ? "SSD" : media == 3 ? "HDD" : "",
+                };
+                var health = (int)D(pd, "HealthStatus");   // 0 Healthy, 1 Warning, 2 Unhealthy, 5 Unknown
+                r.SmartHealth = health switch { 0 => "OK", 1 => "WARNING", 2 => "FAILED", _ => null };
+                if (health == 1) r.Warn(Hardware.DriveStatus.Caution, "Windows reports this disk's health as Warning");
+                try
+                {
+                    var rc = s.EnumerateAssociatedInstances(ns, pd, "MSFT_PhysicalDiskToStorageReliabilityCounter", "MSFT_StorageReliabilityCounter", null, null).FirstOrDefault();
+                    if (rc is not null)
+                    {
+                        long? L(string n) => rc.CimInstanceProperties[n]?.Value is { } v ? Convert.ToInt64(v) : null;
+                        r.PowerOnHours = L("PowerOnHours");
+                        if (L("Temperature") is > 0 and < 120 and var t) r.Temperature = t;
+                        r.PowerCycles = L("StartStopCycleCount");
+                        if (L("Wear") is { } wear && r.IsSsd) r.LifeLeft = (int)Math.Clamp(100 - wear, 0, 100);
+                        var unc = (L("ReadErrorsUncorrected") ?? 0) + (L("WriteErrorsUncorrected") ?? 0);
+                        if (unc > 0) r.Warn(Hardware.DriveStatus.Caution, $"{unc} uncorrected read/write error{(unc == 1 ? "" : "s")}");
+                    }
+                }
+                catch (CimException) { r.Notes.Add("Reliability counters not available (hours/temperature need admin rights)"); }
+                list.Add(r.Evaluate());
+            }
+        }
+        catch (CimException) { /* Storage Management API missing (very old Windows) */ }
+        return _drives = list.OrderBy(r => r.Name).ToList();
     }
 
     public void Dispose() => _session?.Dispose();

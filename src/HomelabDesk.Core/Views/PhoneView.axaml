@@ -184,10 +184,13 @@
                       <ItemsControl ItemsSource="{Binding Rows}" Margin="0,4,0,0">
                         <ItemsControl.ItemTemplate>
                           <DataTemplate x:DataType="vm:TileRow">
-                            <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" Margin="0,3">
+                            <Grid ToolTip.Tip="{Binding Tip}" ToolTip.ShowDelay="300" ToolTip.Placement="Bottom" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" Margin="0,3">
                               <PathIcon Data="{Binding Icon}" Width="12" Height="12" IsVisible="{Binding HasIcon}" Margin="0,0,8,0" Foreground="#8A93A0" />
                               <TextBlock Grid.Column="1" Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="13" />
-                              <TextBlock Grid.Column="2" Text="{Binding Value}" Classes="muted" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center" MaxWidth="170" TextTrimming="CharacterEllipsis" />
+                              <DockPanel Grid.Column="2" HorizontalAlignment="Right" Margin="4,0,0,0">
+                                <Border DockPanel.Dock="Left" Background="{Binding BadgeBrush}" CornerRadius="3" Padding="5,0" Margin="4,0,0,0" VerticalAlignment="Center" IsVisible="{Binding HasBadge}"><TextBlock Text="{Binding Badge}" FontSize="11" FontWeight="Bold" Foreground="#0E1013" /></Border>
+                                <TextBlock Text="{Binding Value}" Classes="muted" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center" MaxWidth="170" TextTrimming="CharacterEllipsis" />
+                              </DockPanel>
                               <ProgressBar Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Value="{Binding PercentValue}" IsVisible="{Binding HasPercent}"
                                            Foreground="{Binding BarBrush}" Height="4" MinHeight="4" Margin="0,3,0,0" />
                             </Grid>
@@ -260,9 +263,10 @@
                   <DataTemplate x:DataType="vm:DetailItem">
                     <Panel>
                       <TextBlock Classes="label" Text="{Binding Header}" IsVisible="{Binding IsHeader}" Margin="0,12,0,4" Foreground="{StaticResource AccentBrush}" />
-                      <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" IsVisible="{Binding IsRow}" Margin="0,4">
+                      <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" IsVisible="{Binding IsRow}" ToolTip.Tip="{Binding Tip}" ToolTip.ShowDelay="300" Margin="0,4">
                         <PathIcon Data="{Binding Icon}" Width="12" Height="12" IsVisible="{Binding HasIcon}" Margin="0,0,8,0" Foreground="#8A93A0" VerticalAlignment="Top" />
                         <DockPanel Grid.Column="1">
+                          <Border DockPanel.Dock="Right" Background="{Binding BadgeBrush}" CornerRadius="3" Padding="5,0" Margin="6,0,0,0" VerticalAlignment="Center" IsVisible="{Binding HasBadge}"><TextBlock Text="{Binding Badge}" FontSize="11" FontWeight="Bold" Foreground="#0E1013" /></Border>
                           <TextBlock DockPanel.Dock="Right" Text="{Binding Value}" Classes="muted" TextWrapping="Wrap" TextAlignment="Right" MaxWidth="190" Margin="8,0,0,0" />
                           <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
                         </DockPanel>
@@ -451,12 +455,15 @@
                             <ItemsControl ItemsSource="{Binding Rows}" Margin="0,6,0,0">
                               <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:TileRow">
-                                  <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" Margin="0,3">
+                                  <Grid ToolTip.Tip="{Binding Tip}" ToolTip.ShowDelay="300" ToolTip.Placement="Bottom" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" Margin="0,3">
                                     <Border Width="18" Height="18" CornerRadius="4" Background="{Binding IconBrush}" IsVisible="{Binding HasIcon}" Margin="0,0,8,0" VerticalAlignment="Center">
                                       <PathIcon Data="{Binding Icon}" Width="11" Height="11" Foreground="White" />
                                     </Border>
                                     <TextBlock Grid.Column="1" Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="13" />
-                                    <TextBlock Grid.Column="2" Text="{Binding Value}" Classes="muted" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center" MaxWidth="170" TextTrimming="CharacterEllipsis" />
+                                    <DockPanel Grid.Column="2" HorizontalAlignment="Right" Margin="4,0,0,0">
+                                      <Border DockPanel.Dock="Left" Background="{Binding BadgeBrush}" CornerRadius="3" Padding="5,0" Margin="4,0,0,0" VerticalAlignment="Center" IsVisible="{Binding HasBadge}"><TextBlock Text="{Binding Badge}" FontSize="11" FontWeight="Bold" Foreground="#0E1013" /></Border>
+                                      <TextBlock Text="{Binding Value}" Classes="muted" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center" MaxWidth="170" TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
                                     <ProgressBar Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Value="{Binding PercentValue}" IsVisible="{Binding HasPercent}"
                                                  Foreground="{Binding BarBrush}" Height="4" MinHeight="4" Margin="0,3,0,0" />
                                   </Grid>

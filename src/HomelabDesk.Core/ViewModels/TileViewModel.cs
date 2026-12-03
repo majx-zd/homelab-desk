@@ -31,7 +31,20 @@ public sealed class TileRow
         _ => Tiles.AccentBrush,
     };
 
-    public bool SameAs(TileRow o) => Label == o.Label && Value == o.Value && Percent == o.Percent;
+    /// <summary>Short coloured status shown before the value (e.g. a drive's "Good" / "Caution" / "Bad – replace").</summary>
+    public string? Badge { get; init; }
+    public IBrush? BadgeBrush { get; init; }
+    public bool HasBadge => !string.IsNullOrEmpty(Badge);
+    /// <summary>Hover text with the full details (null = none).</summary>
+    public string? Tip { get; init; }
+
+    /// <summary>A drive row: coloured health badge, hours/temperature/life, and the full SMART report on hover.</summary>
+    public static TileRow Drive(string label, Services.Hardware.DriveReport d, string? group = null) =>
+        new(label, d.MainWarningShort is { } w && d.Status is Services.Hardware.DriveStatus.Bad or Services.Hardware.DriveStatus.Caution ? $"{d.Summary} · {w}" : d.Summary,
+            d.BarPercent, Controls.Icons.Storage, d.StatusBrush, group)
+        { Badge = d.StatusText, BadgeBrush = d.StatusBrush, Tip = d.Details };
+
+    public bool SameAs(TileRow o) => Label == o.Label && Value == o.Value && Percent == o.Percent && Badge == o.Badge && Tip == o.Tip;
 }
 
 /// <summary>A live tile on the Overview tab.</summary>
