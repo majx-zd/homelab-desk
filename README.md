@@ -54,6 +54,7 @@ It shows your Proxmox cluster, NAS, router, Tailscale tailnet, servers and servi
 - **Ceph.** Health and warnings, usage and IO, OSDs (mark in/out), pools, monitors and the *noout* maintenance flag.
 - **Recent cluster tasks.** Shows the 50 most recent tasks with status. Double-click a task to see its log.
 - **Login.** Use username + password (with TOTP 2FA) or an **API token**. Saved connection profiles keep secrets encrypted with DPAPI on Windows.
+- **About page.** The *About* button (on the phone: ⋮ › *About*) shows the version, what's new in each release and links to GitHub.
 - **Self-signed certificates.** The first time you connect you see the server's SHA-256 fingerprint and can trust it. It's pinned per profile, and the app never blindly accepts any certificate.
 
 ## Android
@@ -150,6 +151,6 @@ Log in with `root` / `secret` (realm `pam`), or the token `root@pam!desk` / `111
 
 ## Releases
 
-Every time the `<Version>` in `src/HomelabDesk/HomelabDesk.csproj` changes on `main`, the *Release* GitHub Action builds `HomelabDesk.exe` and the Android APK and publishes them as a release (tag `vX.Y.Z`) with the Windows zip and the APK attached.
+Every time the `<Version>` in `src/HomelabDesk/HomelabDesk.csproj` changes on `main`, the *Release* GitHub Action builds `HomelabDesk.exe` and the Android APK and publishes them as a release (tag `vX.Y.Z`) with the Windows zip and the APK attached. Add the new version to `CHANGELOG.md` too: the app shows that file under *About*.
 
 The APK is signed with the key in the repository secrets `ANDROID_KEYSTORE_BASE64` (the keystore file, base64) and `ANDROID_KEYSTORE_PASS` (key alias `homelabdesk`). Keep using the same key: Android only installs an update over the app if it is signed with the same key. Without the secrets the action signs with a throwaway debug key. After adding them, run the *Release* action by hand with *android_only* ticked to replace the APK in the current release.

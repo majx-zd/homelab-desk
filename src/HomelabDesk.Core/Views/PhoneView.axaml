@@ -114,6 +114,7 @@
                 <MenuItem Header="Import settings from the Windows app…" Click="OnImportSettings" />
                 <Separator />
                 <MenuItem Header="Disconnect" Click="OnDisconnect" />
+                <MenuItem Header="About" Click="OnAbout" />
               </MenuFlyout>
             </Button.Flyout>
           </Button>

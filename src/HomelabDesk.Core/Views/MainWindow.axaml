@@ -7,7 +7,7 @@
         x:Class="ProxmoxDesk.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Title="Homelab Desk"
-        Width="1400" Height="880" MinWidth="980" MinHeight="600"
+        Width="1400" Height="880" MinWidth="1060" MinHeight="600"
         WindowStartupLocation="CenterScreen">
 
   <Window.Resources>
@@ -72,6 +72,7 @@
           <Button Content="⟳ Refresh" Command="{Binding RefreshCommand}" />
           <Button Content="Export for phone…" Click="OnExportForPhone" ToolTip.Tip="Save your Proxmox logins and homelab tiles to a file you can import in the Android app" />
           <Button Content="Disconnect" Click="OnDisconnect" />
+          <Button Content="About" Click="OnAbout" ToolTip.Tip="Version, what's new and links" />
         </StackPanel>
       </Grid>
     </Border>

@@ -64,6 +64,8 @@ public partial class MainWindow : Window
         await ShowLoginAsync();
     }
 
+    private async void OnAbout(object? sender, RoutedEventArgs e) => await AboutDialog.ShowAsync(this);
+
     /// <summary>Writes logins and tiles (secrets in plain text) for the Android app's "Import settings".</summary>
     private async void OnExportForPhone(object? sender, RoutedEventArgs e)
     {
