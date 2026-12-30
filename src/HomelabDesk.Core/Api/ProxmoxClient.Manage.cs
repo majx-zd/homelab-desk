@@ -254,32 +254,28 @@ public sealed partial class ProxmoxClient
     public async Task<List<NodeDisk>> GetNodeDisksAsync(string node, CancellationToken ct = default)
         => ListOf<NodeDisk>(await SendAsync(HttpMethod.Get, $"nodes/{node}/disks/list", new Dictionary<string, string> { ["include-partitions"] = "0" }, ct));
 
-    /// <summary>SMART data for one disk: (health, temperature °C, power-on hours, extra lines).</summary>
-    public async Task<(string? Health, double? Temp, long? Hours)> GetDiskSmartAsync(string node, string devpath, CancellationToken ct = default)
+    /// <summary>Raw SMART data for one disk (health, ATA "attributes" or smartctl "text" for NVMe/SAS).</summary>
+    public Task<JsonElement> GetDiskSmartAsync(string node, string devpath, CancellationToken ct = default)
+        => SendAsync(HttpMethod.Get, $"nodes/{node}/disks/smart", new Dictionary<string, string> { ["disk"] = devpath, ["healthonly"] = "0" }, ct);
+
+    /// <summary>Every physical disk on a node with its SMART data judged CrystalDiskInfo-style.</summary>
+    public async Task<List<Services.Hardware.DriveReport>> GetDriveHealthAsync(string node, CancellationToken ct = default)
     {
-        var d = await SendAsync(HttpMethod.Get, $"nodes/{node}/disks/smart", new Dictionary<string, string> { ["disk"] = devpath, ["healthonly"] = "0" }, ct);
-        string? health = d.TryGetProperty("health", out var h) ? h.GetString() : null;
-        double? temp = null; long? hours = null;
-        if (d.TryGetProperty("attributes", out var attrs) && attrs.ValueKind == JsonValueKind.Array)
-            foreach (var a in attrs.EnumerateArray())
-            {
-                var name = a.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
-                var raw = a.TryGetProperty("raw", out var r) ? r.ToString() : "";
-                var first = System.Text.RegularExpressions.Regex.Match(raw, @"^\s*(\d+)");
-                if (!first.Success) continue;
-                var val = double.Parse(first.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
-                if (temp is null && name is "Temperature_Celsius" or "Airflow_Temperature_Cel" or "Temperature_Internal" or "Drive_Temperature") temp = val;
-                if (hours is null && name is "Power_On_Hours") hours = (long)val;
-            }
-        if (d.TryGetProperty("text", out var text) && text.GetString() is { } t)
+        var disks = await GetNodeDisksAsync(node, ct);
+        var reports = await Task.WhenAll(disks.Select(async disk =>
         {
-            // NVMe and SAS drives report plain text
-            var m = System.Text.RegularExpressions.Regex.Match(t, @"(?m)^(?:Temperature|Current Drive Temperature):\s+(\d+)\s*C");
-            if (temp is null && m.Success) temp = double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
-            var ph = System.Text.RegularExpressions.Regex.Match(t, @"(?m)^Power On Hours:\s+([\d,\.]+)");
-            if (hours is null && ph.Success && long.TryParse(ph.Groups[1].Value.Replace(",", "").Replace(".", ""), out var hh)) hours = hh;
-        }
-        return (health, temp, hours);
+            var r = new Services.Hardware.DriveReport
+            {
+                Name = disk.Name, Model = (disk.Model ?? "").Trim(), Serial = disk.Serial ?? "", Size = disk.Size,
+                Kind = Services.Hardware.DriveHealth.KindFromType(disk.Type, disk.DevPath),
+                SmartHealth = disk.Health is { Length: > 0 } h && h != "UNKNOWN" ? h : null,
+                LifeLeft = disk.LifeLeft,
+            };
+            try { Services.Hardware.DriveHealth.FromProxmoxSmart(r, await GetDiskSmartAsync(node, disk.DevPath, ct)); }
+            catch (Exception ex) when (!ct.IsCancellationRequested) { r.Error = ex.Message.Split('\n')[0]; }
+            return r.Evaluate();
+        }));
+        return reports.OrderBy(r => r.Name).ToList();
     }
 
     public async Task<List<PciDevice>> GetPciDevicesAsync(string node, CancellationToken ct = default)

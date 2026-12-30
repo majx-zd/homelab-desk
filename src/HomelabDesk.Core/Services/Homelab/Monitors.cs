@@ -275,16 +275,16 @@ public sealed class SynologyMonitor : IServiceMonitor
                     if (pct >= 90) warn.Add($"{name} {pct:0}% full");
                 }
             if (storage.TryGetProperty("disks", out var disks) && disks.ValueKind == JsonValueKind.Array)
-                foreach (var d in disks.EnumerateArray())
+            {
+                var reports = new List<Hardware.DriveReport>();
+                foreach (var d in disks.EnumerateArray()) reports.Add(await SynoDrive(d, ct));
+                foreach (var r in reports.OrderByDescending(r => r.Status).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
                 {
-                    var name = Str(d, "name");
-                    var temp = Num(d, "temp");
-                    var status = Str(d, "status");
-                    var smart = Str(d, "smart_status");
-                    s.Rows.Add(new TileRow($"{name}  {Str(d, "model").Trim()}", $"{temp:0} °C · {status}{(smart.Length > 0 && smart != "normal" ? " · SMART " + smart : "")}", group: "Drives"));
-                    if (status is not ("normal" or "") || smart is not ("normal" or "")) warn.Add($"{name} {status} {smart}".Trim());
-                    if (temp >= 55) warn.Add($"{name} {temp:0} °C");
+                    s.Rows.Add(TileRow.Drive(r.ShortTitle, r, "Drives"));
+                    foreach (var w in r.Warnings.Where(w => w.Severity >= Hardware.DriveStatus.Caution))
+                        warn.Add($"{r.Name}: {w.Text}");
                 }
+            }
         }
         if (warn.Count > 0)
         {
@@ -292,6 +292,107 @@ public sealed class SynologyMonitor : IServiceMonitor
             s.Subtitle = "⚠ " + string.Join(", ", warn);
         }
         return s;
+    }
+
+    // ------------------------------------------------------------ drive health
+
+    private readonly Dictionary<string, (DateTime at, JsonElement data)> _smart = new();
+    private bool _smartUnsupported;
+
+    /// <summary>One drive from Storage load_info, plus its SMART attribute table when this DSM offers SYNO.Storage.CGI.Smart.</summary>
+    private async Task<Hardware.DriveReport> SynoDrive(JsonElement d, CancellationToken ct)
+    {
+        var name = Str(d, "longName") is { Length: > 0 } ln ? ln : Str(d, "name");
+        var type = (Str(d, "diskType") + " " + Str(d, "device")).ToUpperInvariant();
+        var isSsd = Str(d, "isSsd").Equals("true", StringComparison.OrdinalIgnoreCase);
+        var r = new Hardware.DriveReport
+        {
+            Name = name,
+            Model = Str(d, "model").Trim(),
+            Serial = Str(d, "serial").Trim(),
+            Size = (long)Num(d, "size_total"),
+            Kind = type.Contains("NVME") ? "NVMe" : isSsd ? "SSD" : "HDD",
+        };
+        var temp = Num(d, "temp");
+        if (temp > 0) r.Temperature = temp;
+
+        var smart = Str(d, "smart_status").ToLowerInvariant();
+        r.SmartHealth = smart switch
+        {
+            "" => null,
+            "normal" or "safe" => "OK",
+            "failing" or "damage" or "abnormal" => "FAILED",
+            _ => smart.ToUpperInvariant(),
+        };
+        if (smart is "warning" or "caution") r.Warn(Hardware.DriveStatus.Caution, "DSM reports a SMART warning for this drive");
+
+        var status = Str(d, "status").ToLowerInvariant();
+        if (status is "crashed" or "failing" or "damaged" or "broken") r.Warn(Hardware.DriveStatus.Bad, $"DSM drive status: {status}");
+        else if (status is "warning" or "abnormal" or "degrade" or "degraded") r.Warn(Hardware.DriveStatus.Caution, $"DSM drive status: {status}");
+
+        // SSD life: a number, or {"value": n, "trustable": true}
+        if (d.TryGetProperty("remain_life", out var rl))
+        {
+            var life = rl.ValueKind == JsonValueKind.Object ? Num(rl, "value") : rl.ValueKind == JsonValueKind.Number ? rl.GetDouble() : -1;
+            if (life is >= 0 and <= 100) r.LifeLeft = (int)life;
+        }
+        if (Str(d, "below_remain_life_thr").Equals("true", StringComparison.OrdinalIgnoreCase)) r.Warn(Hardware.DriveStatus.Caution, "DSM: SSD life is below the alert threshold");
+        if (Str(d, "exceed_bad_sector_thr").Equals("true", StringComparison.OrdinalIgnoreCase)) r.Warn(Hardware.DriveStatus.Caution, "DSM: bad sector count exceeds the alert threshold");
+        if (Num(d, "unc") is > 0 and var unc) r.Warn(Hardware.DriveStatus.Caution, $"{unc:0} uncorrectable error{(unc == 1 ? "" : "s")} (DSM)");
+
+        // SMART attributes (power-on hours, sectors …): every 30 minutes per drive
+        var dev = Str(d, "device") is { Length: > 0 } dv ? dv : "/dev/" + Str(d, "id");
+        if (!_smartUnsupported)
+        {
+            if (!_smart.TryGetValue(dev, out var cached) || DateTime.UtcNow - cached.at > TimeSpan.FromMinutes(30))
+            {
+                try
+                {
+                    var data = await Call("SYNO.Storage.CGI.Smart", 1, "get_smart_info", ct, "entry.cgi", "&device=" + Uri.EscapeDataString(dev));
+                    _smart[dev] = cached = (DateTime.UtcNow, data.Clone());
+                }
+                catch (SynologyException e) when (e.Code is 102 or 103 or 104 or 105) { _smartUnsupported = true; }
+                catch (Exception ex) when (ex is SynologyException or HttpRequestException) { _smart[dev] = cached = (DateTime.UtcNow, default); }
+            }
+            if (_smart.TryGetValue(dev, out cached) && cached.data.ValueKind == JsonValueKind.Object) SynoSmart(r, cached.data);
+        }
+        if (r.Attributes.Count == 0 && r.PowerOnHours is null && !_smartUnsupported && _smart.ContainsKey(dev))
+            r.Notes.Add("DSM didn't return the SMART attribute table, so hours and sector counts aren't shown");
+        return r.Evaluate();
+    }
+
+    /// <summary>Finds the attribute list in a SYNO.Storage.CGI.Smart answer, whatever it is nested under.</summary>
+    private static void SynoSmart(Hardware.DriveReport r, JsonElement data)
+    {
+        void Walk(JsonElement e, int depth)
+        {
+            if (depth > 4) return;
+            if (e.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var p in e.EnumerateObject())
+                {
+                    var key = p.Name.ToLowerInvariant().Replace("_", "");
+                    if (r.PowerOnHours is null && key is "poweron" or "poweronhours" or "poweronhour" && p.Value.ValueKind is JsonValueKind.Number or JsonValueKind.String
+                        && long.TryParse(p.Value.ToString(), out var h) && h > 0) r.PowerOnHours = h;
+                    Walk(p.Value, depth + 1);
+                }
+            }
+            else if (e.ValueKind == JsonValueKind.Array && r.Attributes.Count == 0)
+            {
+                foreach (var a in e.EnumerateArray())
+                {
+                    if (a.ValueKind != JsonValueKind.Object || !a.TryGetProperty("id", out _) || !a.TryGetProperty("name", out _)) continue;
+                    if (!int.TryParse(Str(a, "id").Trim(), out var id)) continue;
+                    var raw = Str(a, "raw");
+                    int? I(params string[] keys) { foreach (var k in keys) if (int.TryParse(Str(a, k).Trim(), out var v)) return v; return null; }
+                    var st = Str(a, "status");
+                    r.Attributes.Add(new Hardware.SmartAttribute(id, Str(a, "name"), I("current", "value"), I("worst"), I("threshold", "thresh"),
+                        Hardware.DriveHealth.FirstNumber(raw), raw, st.Contains("fail", StringComparison.OrdinalIgnoreCase) ? "FAILING_NOW" : "-"));
+                }
+            }
+        }
+        Walk(data, 0);
+        Hardware.DriveHealth.FromAtaAttributes(r);
     }
 
     private static string FormatSynoUptime(string up)
@@ -546,7 +647,43 @@ public sealed class ExporterMonitor : IServiceMonitor
         var os = osInfo?.Labels.GetValueOrDefault("product") ?? "Windows";
         var host = s.FirstOrDefault(x => x.Name == "windows_os_hostname")?.Labels.GetValueOrDefault("hostname")
                    ?? s.FirstOrDefault(x => x.Name == "windows_cs_hostname")?.Labels.GetValueOrDefault("hostname") ?? "";
-        return Build(idle, total, memTotal, memFree, boot, rx, tx, disks, os, host);
+        var snap = Build(idle, total, memTotal, memFree, boot, rx, tx, disks, os, host);
+        WindowsDrives(snap, s);
+        return snap;
+    }
+
+    /// <summary>
+    /// windows_exporter's diskdrive collector (off by default) gives Windows' own drive status: OK, Degraded, Pred Fail …
+    /// That is the SMART verdict only; hours and temperature need the WMI login (storage reliability counters).
+    /// </summary>
+    private static void WindowsDrives(ServiceSnapshot snap, List<Sample> s)
+    {
+        var statuses = s.Where(x => x.Name == "windows_diskdrive_status" && x.Value > 0).ToList();
+        if (statuses.Count == 0)
+        {
+            snap.Rows.Add(new TileRow("Drive health", "turn on windows_exporter's diskdrive collector to see it", group: "Drive health"));
+            return;
+        }
+        foreach (var st in statuses.OrderBy(x => x.Labels.GetValueOrDefault("device_id")))
+        {
+            var id = st.Labels.GetValueOrDefault("device_id", "?");
+            var info = s.FirstOrDefault(x => x.Name == "windows_diskdrive_info" && x.Labels.GetValueOrDefault("device_id") == id);
+            var size = s.FirstOrDefault(x => x.Name == "windows_diskdrive_size_bytes" && x.Labels.GetValueOrDefault("device_id") == id)?.Value ?? 0;
+            var status = st.Labels.GetValueOrDefault("status", "");
+            var r = new Hardware.DriveReport
+            {
+                Name = System.Text.RegularExpressions.Regex.Match(id, @"PHYSICALDRIVE(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m ? "Disk " + m.Groups[1].Value : id,
+                Model = info?.Labels.GetValueOrDefault("model") ?? info?.Labels.GetValueOrDefault("caption") ?? "",
+                Size = (long)size,
+                SmartHealth = status.Equals("OK", StringComparison.OrdinalIgnoreCase) ? "OK" : status,
+            };
+            if (status.Contains("Pred Fail", StringComparison.OrdinalIgnoreCase)) r.Warn(Hardware.DriveStatus.Bad, "Windows reports Predictive Failure (SMART): back up and replace the drive");
+            else if (!status.Equals("OK", StringComparison.OrdinalIgnoreCase) && status.Length > 0) r.Warn(Hardware.DriveStatus.Caution, $"Windows drive status: {status}");
+            r.Notes.Add("Hours and temperature aren't available through windows_exporter");
+            r.Evaluate();
+            snap.Rows.Add(TileRow.Drive(r.ShortTitle, r, "Drive health"));
+            foreach (var w in r.Warnings) snap.Problem(ServiceStatus.Warning, $"Drive {r.Name} ({r.Model}): {w.Text}");
+        }
     }
 
     private ServiceSnapshot Linux(List<Sample> s)

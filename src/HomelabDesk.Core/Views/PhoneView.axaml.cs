@@ -115,6 +115,8 @@ public partial class PhoneView : UserControl
         ShowLogin();
     }
 
+    private async void OnAbout(object? sender, RoutedEventArgs e) => await AboutDialog.ShowAsync(this);
+
     // ------------------------------------------------------------ import from the Windows app
 
     private async void OnImportSettings(object? sender, RoutedEventArgs e)

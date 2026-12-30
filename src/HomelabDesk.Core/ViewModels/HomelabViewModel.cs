@@ -308,6 +308,10 @@ public sealed class DetailItem
     public IBrush? BarBrush => Row?.BarBrush;
     public Geometry? Icon => Row?.Icon;
     public bool HasIcon => Row?.HasIcon ?? false;
+    public string? Badge => Row?.Badge;
+    public IBrush? BadgeBrush => Row?.BadgeBrush;
+    public bool HasBadge => Row?.HasBadge ?? false;
+    public string? Tip => Row?.Tip;
     public bool SameAs(DetailItem o) => Header == o.Header && (Row is null ? o.Row is null : o.Row is not null && Row.SameAs(o.Row));
 }
 

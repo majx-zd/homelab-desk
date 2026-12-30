@@ -8,7 +8,13 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <AssemblyName>HomelabDesk.Core</AssemblyName>
     <RootNamespace>ProxmoxDesk</RootNamespace>
+    <!-- shown on the About page; always the <Version> of the desktop project, also in the Android build -->
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../HomelabDesk/HomelabDesk.csproj')), '(?&lt;=&lt;Version&gt;)[^&lt;]+'))</Version>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="../../CHANGELOG.md" LogicalName="CHANGELOG.md" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="11.3.23" />

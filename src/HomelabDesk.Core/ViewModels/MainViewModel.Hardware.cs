@@ -13,28 +13,11 @@ public sealed class NodeHardware
     public string? SensorError { get; set; }
     public DateTime SensorsAt { get; set; }
     public List<double> CpuTempHistory { get; } = new();
-    public List<DiskHealth> Disks { get; set; } = new();
+    public List<DriveReport> Disks { get; set; } = new();
     public DateTime DisksAt { get; set; }
     public string? DisksError { get; set; }
     public List<PciDevice> Pci { get; set; } = new();
     public bool PciLoaded { get; set; }
-}
-
-public sealed record DiskHealth(NodeDisk Disk, string? Health, double? Temp, long? Hours)
-{
-    public bool IsBad => Health is { } h && h != "PASSED" && h != "OK" && h != "UNKNOWN" && !string.IsNullOrEmpty(h);
-    public string Summary
-    {
-        get
-        {
-            var parts = new List<string> { Health is { Length: > 0 } h ? h : "health ?" };
-            if (Temp is { } t) parts.Add($"{t:0} °C");
-            if (Disk.LifeLeft is { } l) parts.Add($"{l}% life left");
-            if (Hours is { } hrs) parts.Add($"{hrs / 24 / 365.0:0.0} y on");
-            return string.Join(" · ", parts);
-        }
-    }
-    public string Title => $"{Disk.Name}  {Disk.Model}".Trim() + $"  ({Format.Bytes(Disk.Size)}{(Disk.Type is { Length: > 0 } ty ? " " + ty : "")})";
 }
 
 public partial class MainViewModel
@@ -103,13 +86,7 @@ public partial class MainViewModel
             hw.DisksAt = now;
             try
             {
-                var disks = await _client.GetNodeDisksAsync(node);
-                var withSmart = await Task.WhenAll(disks.Select(async d =>
-                {
-                    try { var (h, t, hrs) = await _client.GetDiskSmartAsync(node, d.DevPath); return new DiskHealth(d, h ?? d.Health, t, hrs); }
-                    catch { return new DiskHealth(d, d.Health, null, null); }
-                }));
-                hw.Disks = withSmart.OrderBy(d => d.Disk.DevPath).ToList();
+                hw.Disks = await _client.GetDriveHealthAsync(node);
                 hw.DisksError = null;
             }
             catch (Exception ex) { hw.DisksError = ex.Message; }
@@ -184,7 +161,7 @@ public partial class MainViewModel
                         foreach (var grp in hw.Pci.Where(p => p.Kind is "GPU" or "Network" or "Storage").GroupBy(p => p.Kind))
                             foreach (var p in grp.DistinctBy(p => p.Text).Take(4))
                                 rows.Add(new TileRow(grp.Key, p.Text));
-                        if (hw.Disks.Count > 0) rows.Add(new TileRow("Disks", string.Join(", ", hw.Disks.Select(d => $"{d.Disk.Name} {Format.Bytes(d.Disk.Size)}"))));
+                        if (hw.Disks.Count > 0) rows.Add(new TileRow("Disks", string.Join(", ", hw.Disks.Select(d => $"{d.Name} {Format.Bytes(d.Size)}"))));
                     }
                 }
                 else
@@ -204,18 +181,19 @@ public partial class MainViewModel
             {
                 t.History = null; t.History2 = null;
                 var all = nodes.SelectMany(n => (HardwareFor(n.Name)?.Disks ?? new()).Select(d => (n, d))).ToList();
-                var bad = all.Count(x => x.d.IsBad);
-                var lowLife = all.Count(x => x.d.Disk.LifeLeft is < 20);
-                t.Value = all.Count == 0 ? "…" : bad > 0 ? $"{bad} failing" : $"{all.Count} healthy";
+                int bad = all.Count(x => x.d.Status == DriveStatus.Bad), caution = all.Count(x => x.d.Status == DriveStatus.Caution);
+                t.Value = all.Count == 0 ? "…" : bad > 0 ? $"{bad} bad – replace" : caution > 0 ? $"{caution} caution" : $"All {all.Count} good";
+                var problems = all.Where(x => x.d.Status is DriveStatus.Bad or DriveStatus.Caution).OrderByDescending(x => x.d.Status).ToList();
                 t.Subtitle = all.Count == 0
                     ? (nodes.Select(n => HardwareFor(n.Name)?.DisksError).FirstOrDefault(e => e is not null) is { } err ? "Couldn't read disks: " + err : "Reading SMART data…")
-                    : $"{all.Count} disk{(all.Count == 1 ? "" : "s")}" + (lowLife > 0 ? $" · {lowLife} worn (<20% life)" : "") +
-                      (all.Where(x => x.d.Temp is not null).MaxBy(x => x.d.Temp) is { } hot && hot.d.Temp is { } ht ? $" · hottest {ht:0} °C" : "");
-                var worst = all.Where(x => x.d.Disk.LifeLeft is not null).Select(x => 100 - x.d.Disk.LifeLeft!.Value).DefaultIfEmpty(0).Max();
-                t.Percent = all.Count == 0 ? null : worst;
-                foreach (var (n, d) in all.OrderByDescending(x => x.d.IsBad).ThenBy(x => x.n.Name).Take(t.IsWide ? 14 : 8))
-                    rows.Add(new TileRow((scope.IsNode ? "" : n.Name + " · ") + d.Title, d.Summary,
-                        d.IsBad ? 100 : d.Disk.LifeLeft is { } l ? 100 - l : d.Temp is { } tt ? Math.Min(100, tt) : null));
+                    : problems.Count > 0
+                        ? "⚠ " + string.Join(" · ", problems.Take(4).Select(x => $"{(scope.IsNode ? "" : x.n.Name + " ")}{x.d.Name}: {x.d.MainWarningShort}")) + " · hover a drive for details"
+                        : $"{all.Count} disk{(all.Count == 1 ? "" : "s")} · SMART OK" +
+                          (all.Where(x => x.d.Temperature is not null).MaxBy(x => x.d.Temperature) is { } hot && hot.d.Temperature is { } ht ? $" · hottest {ht:0} °C" : "") +
+                          (all.Where(x => x.d.PowerOnHours is not null).MaxBy(x => x.d.PowerOnHours) is { } old && old.d.PowerOnHours is { } oh ? $" · oldest {oh / 24.0 / 365:0.0} y" : "");
+                t.Percent = all.Count == 0 ? null : bad > 0 ? 100 : caution > 0 ? 80 : all.Where(x => x.d.LifeLeft is not null).Select(x => 100.0 - x.d.LifeLeft!.Value).DefaultIfEmpty(0).Max();
+                foreach (var (n, d) in all.OrderByDescending(x => x.d.Status).ThenBy(x => x.n.Name).ThenBy(x => x.d.Name).Take(t.IsWide ? 14 : 8))
+                    rows.Add(TileRow.Drive((scope.IsNode ? "" : n.Name + " · ") + d.Title, d));
                 break;
             }
         }

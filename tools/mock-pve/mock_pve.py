@@ -881,10 +881,19 @@ async def disk_smart(request):
     if d["type"] == "nvme":
         return ok(dict(health=d["health"], type="text", text=f"SMART/Health Information (NVMe Log 0x02)\nCritical Warning:                   0x00\nTemperature:                        {41 + int(dev[-3])*3} Celsius\nAvailable Spare:                    100%\nPercentage Used:                    {100 - d['wearout']}%\nPower On Hours:                     6,123\n"))
     temp = 33 if d["type"] == "hdd" else 38
-    return ok(dict(health=d["health"], type="ata", attributes=[
-        dict(id=" 5", name="Reallocated_Sector_Ct", value=100, worst=100, threshold=10, raw="0" if d["health"] == "PASSED" else "1288"),
-        dict(id=" 9", name="Power_On_Hours", value=90, worst=90, threshold=0, raw="21456"),
-        dict(id="194", name="Temperature_Celsius", value=100 - temp, worst=50, threshold=0, raw=f"{temp} (Min/Max 18/49)")]))
+    failed = d["health"] != "PASSED"
+    pending = "8" if dev == "/dev/sda" and node == "pve1" else "0"   # pve1 sda: Caution (pending sectors)
+    attrs = [
+        dict(id="  1", name="Raw_Read_Error_Rate", value=100 if not failed else 41, worst=100 if not failed else 41, threshold=51 if failed else 6, fail="FAILING_NOW" if failed else "-", raw="0"),
+        dict(id="  5", name="Reallocated_Sector_Ct", value=100, worst=100, threshold=10, fail="-", raw="0" if not failed else "1288"),
+        dict(id="  9", name="Power_On_Hours", value=90, worst=90, threshold=0, fail="-", raw="21456" if d["type"] == "hdd" else "9310"),
+        dict(id=" 12", name="Power_Cycle_Count", value=100, worst=100, threshold=0, fail="-", raw="57"),
+        dict(id="194", name="Temperature_Celsius", value=100 - temp, worst=50, threshold=0, fail="-", raw=f"{temp} (Min/Max 18/49)"),
+        dict(id="197", name="Current_Pending_Sector", value=100, worst=100, threshold=0, fail="-", raw=pending if not failed else "40"),
+        dict(id="199", name="UDMA_CRC_Error_Count", value=200, worst=200, threshold=0, fail="-", raw="0")]
+    if d["type"] == "ssd":
+        attrs.append(dict(id="202", name="Percent_Lifetime_Remain", value=d["wearout"], worst=d["wearout"], threshold=1, fail="-", raw=str(100 - d["wearout"])))
+    return ok(dict(health=d["health"], type="ata", attributes=attrs))
 
 
 async def node_pci(request):
@@ -1054,10 +1063,18 @@ async def syno_entry(request):
     if api == "SYNO.Storage.CGI.Storage":
         return syno({"volumes": [{"display_name": "Volume 1", "vol_path": "/volume1", "status": "normal", "size": {"total": str(21 * 2**40), "used": str(14 * 2**40)}},
                                  {"display_name": "Volume 2", "vol_path": "/volume2", "status": "normal", "size": {"total": str(2 * 2**40), "used": str(int(1.86 * 2**40))}}],
-                     "disks": [{"name": "Drive 1", "model": "WD80EFZZ", "temp": 36, "status": "normal", "smart_status": "normal"},
-                               {"name": "Drive 2", "model": "WD80EFZZ", "temp": 37, "status": "normal", "smart_status": "normal"},
-                               {"name": "Drive 3", "model": "ST8000VN004", "temp": 39, "status": "normal", "smart_status": "normal"},
-                               {"name": "M.2 Drive 1", "model": "SNV2S1000G", "temp": 48, "status": "normal", "smart_status": "normal"}]})
+                     "disks": [{"name": "Drive 1", "device": "/dev/sata1", "model": "WD80EFZZ", "serial": "WD-1", "size_total": str(8001563222016), "temp": 36, "status": "normal", "smart_status": "normal", "isSsd": False},
+                               {"name": "Drive 2", "device": "/dev/sata2", "model": "WD80EFZZ", "serial": "WD-2", "size_total": str(8001563222016), "temp": 37, "status": "normal", "smart_status": "normal", "isSsd": False},
+                               {"name": "Drive 3", "device": "/dev/sata3", "model": "ST8000VN004", "serial": "ZA-3", "size_total": str(8001563222016), "temp": 39, "status": "normal", "smart_status": "normal", "isSsd": False},
+                               {"name": "M.2 Drive 1", "device": "/dev/nvme0n1", "diskType": "M.2 NVMe", "model": "SNV2S1000G", "size_total": str(1000204886016), "temp": 48, "status": "normal", "smart_status": "normal", "isSsd": True,
+                                "remain_life": {"trustable": True, "value": 91}}]})
+    if api == "SYNO.Storage.CGI.Smart":
+        dev = q.get("device", "")
+        hours = {"/dev/sata1": 31876, "/dev/sata2": 31870, "/dev/sata3": 12044, "/dev/nvme0n1": 8211}.get(dev, 100)
+        realloc = "24" if dev == "/dev/sata3" else "0"
+        return syno({"smartInfo": [{"id": "5", "name": "Reallocated_Sector_Ct", "current": "100", "worst": "100", "threshold": "10", "raw": realloc, "status": "OK"},
+                                   {"id": "9", "name": "Power_On_Hours", "current": "62", "worst": "62", "threshold": "0", "raw": str(hours), "status": "OK"},
+                                   {"id": "194", "name": "Temperature_Celsius", "current": "60", "worst": "50", "threshold": "0", "raw": "36", "status": "OK"}]})
     return syno(ok=False, code=102)
 
 
@@ -1095,6 +1112,13 @@ async def win_metrics(_):
         f'windows_cpu_time_total{{core="0,0",mode="idle"}} {_cpu["idle"]:.3f}',
         f'windows_cpu_time_total{{core="0,0",mode="user"}} {_cpu["user"]:.3f}',
         'windows_cs_physical_memory_bytes 3.4359738368e+10',
+        'windows_diskdrive_info{caption="Samsung SSD 870 EVO 500GB",device_id="\\\\\\\\.\\\\PHYSICALDRIVE0",model="Samsung SSD 870 EVO 500GB"} 1',
+        'windows_diskdrive_size_bytes{device_id="\\\\\\\\.\\\\PHYSICALDRIVE0"} 500105249280',
+        'windows_diskdrive_status{device_id="\\\\\\\\.\\\\PHYSICALDRIVE0",status="OK"} 1',
+        'windows_diskdrive_status{device_id="\\\\\\\\.\\\\PHYSICALDRIVE0",status="Pred Fail"} 0',
+        'windows_diskdrive_info{caption="ST4000NM000A",device_id="\\\\\\\\.\\\\PHYSICALDRIVE1",model="ST4000NM000A"} 1',
+        'windows_diskdrive_size_bytes{device_id="\\\\\\\\.\\\\PHYSICALDRIVE1"} 4000787030016',
+        'windows_diskdrive_status{device_id="\\\\\\\\.\\\\PHYSICALDRIVE1",status="OK"} 1',
         f'windows_os_physical_memory_free_bytes {random.uniform(1.5e10, 1.7e10):.0f}',
         f'windows_system_system_up_time {boot}',
         'windows_os_info{build_number="26100",major_version="10",minor_version="0",product="Microsoft Windows Server 2025 Standard",version="10.0.26100"} 1',
